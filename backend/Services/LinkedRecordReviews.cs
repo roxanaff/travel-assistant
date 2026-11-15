@@ -33,6 +33,7 @@ public static class LinkedRecordReviews
         var before = entry.OriginalValues.ToObject();
         if (source is Booking booking && before is Booking originalBooking)
         {
+            originalBooking.PrimarySchedule = (ItemSchedule)database.Entry(booking.PrimarySchedule).OriginalValues.ToObject();
             originalBooking.ItemCost = (ItemCost)database.Entry(booking.ItemCost).OriginalValues.ToObject();
             originalBooking.PaymentTotals = (ItemPaymentTotals)database.Entry(booking.PaymentTotals).OriginalValues.ToObject();
             // Cost, payment and status edits must agree on the version of the booking they validated.
@@ -317,6 +318,13 @@ public static class LinkedRecordReviews
         }
         if (target is Booking booking)
         {
+            snapshot[nameof(Booking.StartDate)] = booking.StartDate;
+            snapshot[nameof(Booking.StartTime)] = booking.StartTime;
+            snapshot[nameof(Booking.EndDate)] = booking.EndDate;
+            snapshot[nameof(Booking.EndTime)] = booking.EndTime;
+            snapshot[nameof(Booking.Location)] = booking.Location;
+            snapshot[nameof(Booking.StartLocation)] = booking.StartLocation;
+            snapshot[nameof(Booking.EndLocation)] = booking.EndLocation;
             snapshot[nameof(Booking.TotalCost)] = booking.TotalCost?.ToString("G29", CultureInfo.InvariantCulture);
             snapshot[nameof(Booking.AmountPaid)] = booking.AmountPaid.ToString("G29", CultureInfo.InvariantCulture);
             snapshot[nameof(Booking.AmountRefunded)] = booking.AmountRefunded?.ToString("G29", CultureInfo.InvariantCulture);

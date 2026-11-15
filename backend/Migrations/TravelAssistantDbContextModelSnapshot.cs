@@ -126,16 +126,6 @@ namespace TravelAssistant.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
-                    b.Property<DateOnly?>("EndDate")
-                        .HasColumnType("date");
-
-                    b.Property<string>("EndLocation")
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
-                    b.Property<TimeOnly?>("EndTime")
-                        .HasColumnType("time without time zone");
-
                     b.Property<string>("ExternalLink")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
@@ -153,10 +143,6 @@ namespace TravelAssistant.Migrations
                     b.Property<Guid>("ItemCoreId")
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Location")
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -165,6 +151,9 @@ namespace TravelAssistant.Migrations
                     b.Property<string>("Note")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("PrimaryScheduleId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Provider")
                         .HasMaxLength(200)
@@ -190,16 +179,6 @@ namespace TravelAssistant.Migrations
                     b.Property<TimeOnly?>("ReturnStartTime")
                         .HasColumnType("time without time zone");
 
-                    b.Property<DateOnly>("StartDate")
-                        .HasColumnType("date");
-
-                    b.Property<string>("StartLocation")
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
-                    b.Property<TimeOnly?>("StartTime")
-                        .HasColumnType("time without time zone");
-
                     b.Property<string>("Status")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -210,6 +189,9 @@ namespace TravelAssistant.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ItemCoreId")
+                        .IsUnique();
+
+                    b.HasIndex("ItemCoreId", "PrimaryScheduleId")
                         .IsUnique();
 
                     b.HasIndex("TripId", "ItemCoreId")
@@ -850,6 +832,13 @@ namespace TravelAssistant.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("TravelAssistant.Models.ItemSchedule", "PrimarySchedule")
+                        .WithOne()
+                        .HasForeignKey("TravelAssistant.Models.Booking", "ItemCoreId", "PrimaryScheduleId")
+                        .HasPrincipalKey("TravelAssistant.Models.ItemSchedule", "ItemCoreId", "Id")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
                     b.HasOne("TravelAssistant.Models.ItemCore", "ItemCore")
                         .WithOne()
                         .HasForeignKey("TravelAssistant.Models.Booking", "TripId", "ItemCoreId")
@@ -862,6 +851,8 @@ namespace TravelAssistant.Migrations
                     b.Navigation("ItemCost");
 
                     b.Navigation("PaymentTotals");
+
+                    b.Navigation("PrimarySchedule");
 
                     b.Navigation("Trip");
                 });
@@ -995,7 +986,7 @@ namespace TravelAssistant.Migrations
             modelBuilder.Entity("TravelAssistant.Models.PlannedCost", b =>
                 {
                     b.HasOne("TravelAssistant.Models.ItemCost", "ItemCost")
-                        .WithOne()
+                        .WithOne("PlannedCost")
                         .HasForeignKey("TravelAssistant.Models.PlannedCost", "ItemCoreId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
@@ -1047,6 +1038,11 @@ namespace TravelAssistant.Migrations
                     b.Navigation("Activities");
 
                     b.Navigation("Expense");
+                });
+
+            modelBuilder.Entity("TravelAssistant.Models.ItemCost", b =>
+                {
+                    b.Navigation("PlannedCost");
                 });
 
             modelBuilder.Entity("TravelAssistant.Models.PlannedCost", b =>

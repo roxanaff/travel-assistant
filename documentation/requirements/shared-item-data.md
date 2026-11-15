@@ -350,6 +350,28 @@ after shared writes, rollback is restore/forward-fix unless a tested reverse mig
 
 ## Implementation groups to split into commit-sized chunks
 
+### Booking primary schedule storage
+
+Move the booking's existing primary date, time, and location fields into one
+`ItemSchedule` owned by its core. Keep the public booking payload and existing
+activity reviews compatible. Use a required composite reference to prevent a
+booking from using a schedule on a different core. The migration creates and
+references one schedule per booking before dropping the old columns. Return
+journey fields stay on the booking in this slice. Booking writers and the
+backfill supply a start date. The shared schedule table permits undated entries.
+
+Booking edits and legacy activity reviews write through the same schedule.
+Review snapshots and previews include the schedule when comparing or restoring
+values. Booking deletion removes its now-unused schedule, including when the
+financial core survives. Detaching the booking from finances moves its schedule
+to the new core by copying and removing the old record while it has no activity
+references. No changes to standalone activities or their stored data.
+
+All 149 backend tests passed. PostgreSQL 17 verified populated upgrade, partial
+flight dates and times, cross-core rejection, rollback, repeat upgrade and trip
+cascade. The EF snapshot has no pending model changes. Independent review found
+no actionable issues in the application paths.
+
 The first storage chunk adds the four shared tables through `AddSharedItemStorage`. Foreign keys
 connect the tables to the trip through `ItemCore`. Primary keys enforce one cost and one payment
 total per core. Fixed schedule slots are unique, and multiple independent visits are supported.

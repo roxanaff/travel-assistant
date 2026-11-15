@@ -33,4 +33,19 @@ public class ItemSchedule
     public string? Location { get; set; }
     public string? StartLocation { get; set; }
     public string? EndLocation { get; set; }
+
+    public ItemSchedule CopyTo(ItemCore core) => new()
+    {
+        ItemCore = core,
+        Kind = Kind,
+        FixedSlot = FixedSlot,
+        StartDate = StartDate,
+        StartTime = StartTime,
+        EndDate = EndDate,
+        EndTime = EndTime,
+        DurationMinutes = DurationMinutes,
+        Location = Location,
+        StartLocation = StartLocation,
+        EndLocation = EndLocation
+    };
 }

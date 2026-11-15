@@ -29,19 +29,51 @@ public class Booking
 
     public string? ConfirmationNumber { get; set; }
 
-    public DateOnly StartDate { get; set; }
+    public Guid PrimaryScheduleId { get; set; }
 
-    public TimeOnly? StartTime { get; set; }
+    public ItemSchedule PrimarySchedule { get; set; } = null!;
 
-    public DateOnly? EndDate { get; set; }
+    public DateOnly StartDate
+    {
+        get => PrimarySchedule.StartDate!.Value;
+        set => PrimarySchedule.StartDate = value;
+    }
 
-    public TimeOnly? EndTime { get; set; }
+    public TimeOnly? StartTime
+    {
+        get => PrimarySchedule.StartTime;
+        set => PrimarySchedule.StartTime = value;
+    }
 
-    public string? Location { get; set; }
+    public DateOnly? EndDate
+    {
+        get => PrimarySchedule.EndDate;
+        set => PrimarySchedule.EndDate = value;
+    }
 
-    public string? StartLocation { get; set; }
+    public TimeOnly? EndTime
+    {
+        get => PrimarySchedule.EndTime;
+        set => PrimarySchedule.EndTime = value;
+    }
 
-    public string? EndLocation { get; set; }
+    public string? Location
+    {
+        get => PrimarySchedule.Location;
+        set => PrimarySchedule.Location = value;
+    }
+
+    public string? StartLocation
+    {
+        get => PrimarySchedule.StartLocation;
+        set => PrimarySchedule.StartLocation = value;
+    }
+
+    public string? EndLocation
+    {
+        get => PrimarySchedule.EndLocation;
+        set => PrimarySchedule.EndLocation = value;
+    }
 
     public DateOnly? ReturnStartDate { get; set; }
 

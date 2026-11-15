@@ -432,6 +432,7 @@ public sealed class BookingApiTests : IAsyncLifetime
         Assert.Equal(150, booking.GetProperty("amountPaid").GetDecimal());
         Assert.Equal(JsonValueKind.Null, booking.GetProperty("plannedCost").ValueKind);
         Assert.Equal(JsonValueKind.Null, booking.GetProperty("expenseId").ValueKind);
+        Assert.Equal("2027-04-02", booking.GetProperty("startDate").GetString());
         if (hasPlan)
         {
             var plan = Assert.Single((await ReadJson(await client.GetAsync($"{trip}/planned-costs"))).EnumerateArray());
@@ -447,6 +448,12 @@ public sealed class BookingApiTests : IAsyncLifetime
             Assert.Equal(planId?.ToString(), expense.GetProperty("plannedCostId").GetString());
         }
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"{bookingPath}/{pairPath}?detachBooking=true")).StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
+        var savedBooking = await database.Bookings.SingleAsync();
+        var schedule = await database.ItemSchedules.SingleAsync();
+        Assert.Equal(savedBooking.PrimaryScheduleId, schedule.Id);
+        Assert.Equal(savedBooking.ItemCoreId, schedule.ItemCoreId);
     }
 
     [Theory]

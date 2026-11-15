@@ -79,6 +79,7 @@ public static class BookingEndpoints
                 TripId = tripId,
                 Trip = trip,
                 ItemCore = core,
+                PrimarySchedule = new ItemSchedule { ItemCore = core },
                 ItemCost = new ItemCost { ItemCore = core },
                 PaymentTotals = new ItemPaymentTotals { ItemCore = core }
             };
@@ -217,6 +218,7 @@ public static class BookingEndpoints
             if (retainPayments || retainCost)
             {
                 booking.ItemCore.Revision = Guid.NewGuid();
+                database.ItemSchedules.Remove(booking.PrimarySchedule);
                 if (!retainCost) database.ItemCosts.Remove(booking.ItemCost);
                 if (!retainPayments) database.ItemPaymentTotals.Remove(booking.PaymentTotals);
             }
@@ -738,6 +740,16 @@ public static class BookingEndpoints
         booking.Status = request.Status;
         booking.Provider = NormalizeOptionalText(request.Provider);
         booking.ConfirmationNumber = NormalizeOptionalText(request.ConfirmationNumber);
+        booking.PrimarySchedule.Kind = request.Category switch
+        {
+            BookingCategory.Flight or BookingCategory.RailBusFerry or BookingCategory.LocalTransport => ItemScheduleKind.Journey,
+            BookingCategory.Accommodation => ItemScheduleKind.Stay,
+            BookingCategory.CarHire => ItemScheduleKind.Rental,
+            _ => ItemScheduleKind.Event
+        };
+        booking.PrimarySchedule.FixedSlot = request.Category is BookingCategory.Flight or BookingCategory.RailBusFerry
+            ? ItemScheduleSlot.Outbound
+            : ItemScheduleSlot.Primary;
         booking.StartDate = request.StartDate;
         booking.StartTime = request.StartTime;
         booking.EndDate = request.EndDate;

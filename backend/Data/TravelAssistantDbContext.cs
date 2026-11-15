@@ -161,9 +161,13 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
             booking.Property(item => item.Status).HasConversion<string>().HasMaxLength(20);
             booking.Property(item => item.Provider).HasMaxLength(200);
             booking.Property(item => item.ConfirmationNumber).HasMaxLength(100);
-            booking.Property(item => item.Location).HasMaxLength(300);
-            booking.Property(item => item.StartLocation).HasMaxLength(300);
-            booking.Property(item => item.EndLocation).HasMaxLength(300);
+            booking.Ignore(item => item.StartDate);
+            booking.Ignore(item => item.StartTime);
+            booking.Ignore(item => item.EndDate);
+            booking.Ignore(item => item.EndTime);
+            booking.Ignore(item => item.Location);
+            booking.Ignore(item => item.StartLocation);
+            booking.Ignore(item => item.EndLocation);
             booking.Property(item => item.ReturnStartLocation).HasMaxLength(300);
             booking.Property(item => item.ReturnEndLocation).HasMaxLength(300);
             booking.Property(item => item.ExternalLink).HasMaxLength(2000);
@@ -187,6 +191,12 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
             booking.Navigation(item => item.ItemCore).AutoInclude();
             booking.Navigation(item => item.ItemCost).AutoInclude();
             booking.Navigation(item => item.PaymentTotals).AutoInclude();
+            booking.HasOne(item => item.PrimarySchedule)
+                .WithOne()
+                .HasForeignKey<Booking>(item => new { item.ItemCoreId, item.PrimaryScheduleId })
+                .HasPrincipalKey<ItemSchedule>(item => new { item.ItemCoreId, item.Id })
+                .OnDelete(DeleteBehavior.NoAction);
+            booking.Navigation(item => item.PrimarySchedule).AutoInclude();
             booking.Property(item => item.HasPendingDeletedActivityNotice).HasDefaultValue(false);
             booking.Property(item => item.HasPendingDeletedExpenseNotice).HasDefaultValue(false);
             booking.Property(item => item.DismissedOutsideTripWarningKey).HasMaxLength(64);
