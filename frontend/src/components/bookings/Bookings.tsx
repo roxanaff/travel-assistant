@@ -21,7 +21,6 @@ import {
     updateBooking,
     setBookingPayment,
     type BookingActivityRole,
-    type BookingExpensePaymentSource,
     type BookingExpenseTotalSource,
 } from "../../api/bookingsApi";
 import {
@@ -80,6 +79,7 @@ import { SectionHeader } from "../shared/SectionHeader";
 import { StatusPill } from "../shared/StatusPill";
 import { ActivityForm } from "../itinerary/ActivityForm";
 import { BookingTotalChoice } from "./BookingTotalChoice";
+import { BookingFinancialLinkForm, type ExpenseLinkChoices } from "./BookingFinancialLinkForm";
 import "./Bookings.css";
 
 type Props = {
@@ -281,13 +281,6 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
     const [budgetError, setBudgetError] = useState<string | null>(null);
     const [budgetErrorBookingId, setBudgetErrorBookingId] = useState<string | null>(null);
     const [isBudgetPending, setIsBudgetPending] = useState(false);
-    const [expensePaymentSource, setExpensePaymentSource] = useState<BookingExpensePaymentSource | null>(null);
-    const [expenseTotalSource, setExpenseTotalSource] = useState<BookingExpenseTotalSource | null>(null);
-    const [linkedExpensePlanId, setLinkedExpensePlanId] = useState("");
-    const [deleteOtherPlan, setDeleteOtherPlan] = useState(false);
-    const [linkedExpenseChoice, setLinkedExpenseChoice] = useState("");
-    const [deleteOtherExpense, setDeleteOtherExpense] = useState(false);
-    const [conflictStep, setConflictStep] = useState(0);
     const [expenseToDelete, setExpenseToDelete] = useState<Expense | null>(null);
     const [pendingBudgetTransition, setPendingBudgetTransition] = useState<(() => void) | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -751,10 +744,10 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
         });
     };
 
-    const linkSelectedPlan = async () => {
+    const linkSelectedPlan = async (choices?: ExpenseLinkChoices) => {
         if (budgetAction?.kind !== "link-plan" || !selectedPlan?.revision || isBudgetPending) return;
         if (selectedPlan.expenseId || selectedPlan.expenseAdded) {
-            await linkSelectedExpense();
+            if (choices) await linkSelectedExpense(choices);
             return;
         }
         const { booking } = budgetAction;
@@ -875,17 +868,10 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
     const selectExpenseForLink = (expense?: Expense) => {
         setSelectedExpenseId(expense?.id ?? "");
         setSelectedExpenseRevision(expense?.revision);
-        setExpensePaymentSource(null);
-        setExpenseTotalSource(null);
-        setLinkedExpensePlanId("");
-        setDeleteOtherPlan(false);
-        setLinkedExpenseChoice("");
-        setDeleteOtherExpense(false);
-        setConflictStep(0);
         setBudgetError(null);
     };
 
-    const linkSelectedExpense = async () => {
+    const linkSelectedExpense = async (choices: ExpenseLinkChoices) => {
         if (!budgetAction || (budgetAction.kind !== "link" && budgetAction.kind !== "link-plan")
             || isBudgetPending) return;
         const expense = expenses.find((item) => item.id === selectedExpenseId);
@@ -911,24 +897,24 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
             const updated = await linkBookingExpense(trip.id, booking.id, expense.id, {
                 bookingRevision,
                 expenseRevision: selectedExpenseRevision,
-                paymentSource: expensePaymentSource,
+                paymentSource: choices.paymentSource,
                 totalSource: expense.plannedAmount != null && expense.plannedAmount !== booking.totalCost
-                    ? expenseTotalSource
+                    ? choices.totalSource
                     : null,
                 ...(booking.plannedCost && expense.plannedCostId && {
                     duplicatePlans: {
                         bookingPlanId: booking.plannedCost.id,
                         expensePlanId: expense.plannedCostId,
-                        linkedPlanId: linkedExpensePlanId,
-                        deleteOtherPlan,
+                        linkedPlanId: choices.linkedPlanId,
+                        deleteOtherPlan: choices.deleteOtherPlan,
                     },
                 }),
                 ...(bookedExpense?.revision && bookedExpense.id !== expense.id && {
                     duplicateExpenses: {
                         bookingExpenseId: bookedExpense.id,
                         bookingExpenseRevision: bookedExpense.revision,
-                        linkedExpenseId: linkedExpenseChoice,
-                        deleteOtherExpense,
+                        linkedExpenseId: choices.linkedExpenseId,
+                        deleteOtherExpense: choices.deleteOtherExpense,
                     },
                 }),
             });
@@ -1841,234 +1827,6 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
         const selectedPairIsEligible = Boolean(selectedPlan && selectedPlanHasExpense
             && canLinkPlan && canBringExpenseWithPlan && pairedExpenseForPlan(selectedPlan, expenses));
         const selectedExpense = expenses.find((expense) => expense.id === selectedExpenseId);
-        const expenseConflict = Boolean(linkedExpense && selectedExpense && linkedExpense.id !== selectedExpense.id);
-        const chosenExpense = linkedExpenseChoice === linkedExpense?.id ? linkedExpense
-            : linkedExpenseChoice === selectedExpense?.id ? selectedExpense : undefined;
-        const otherExpense = chosenExpense === linkedExpense ? selectedExpense : linkedExpense;
-        const expensePaid = selectedExpense?.paid ?? selectedExpense?.amount ?? 0;
-        const expenseRefunded = selectedExpense?.refunded ?? 0;
-        const differentPayment = Boolean(selectedExpense
-            && (expensePaid !== booking.amountPaid || expenseRefunded !== (booking.amountRefunded ?? 0)));
-        const refundBlocksLink = expenseRefunded > 0 && booking.status !== "Cancelled";
-        const plannedAmount = selectedExpense?.plannedAmount;
-        const duplicatePlans = linkedPlan && selectedExpense?.plannedCostId && plannedAmount != null
-            ? [
-                { id: linkedPlan.id, name: linkedPlan.name, amount: booking.totalCost },
-                { id: selectedExpense.plannedCostId, name: selectedExpense.plannedCostName || "Planned cost", amount: plannedAmount },
-            ]
-            : null;
-        const chosenPlan = duplicatePlans?.find((plan) => plan.id === linkedExpensePlanId);
-        const otherPlan = chosenPlan && duplicatePlans?.find((plan) => plan.id !== chosenPlan.id);
-        const differentTotal = plannedAmount != null && plannedAmount !== booking.totalCost;
-        const linkedPaid = expensePaymentSource === "Expense" ? expensePaid : booking.amountPaid;
-        const linkedRefunded = expensePaymentSource === "Expense" ? expenseRefunded : booking.amountRefunded ?? 0;
-        const linkedTotal = differentTotal
-            ? (expenseTotalSource === "PlannedCost" ? plannedAmount : booking.totalCost)
-            : Math.max(booking.totalCost ?? 0, linkedPaid);
-        const choicesReady = (!differentTotal || expenseTotalSource !== null)
-            && (!differentPayment || expensePaymentSource !== null);
-        const paidExceedsTotal = choicesReady && linkedTotal != null && linkedPaid > linkedTotal;
-        const canConfirmExpenseLink = !refundBlocksLink && choicesReady && !paidExceedsTotal && linkedPaid > 0
-            && (!duplicatePlans || Boolean(chosenPlan)) && (!expenseConflict || Boolean(chosenExpense));
-        const conflictSteps = selectedExpense && !refundBlocksLink && (expenseConflict || duplicatePlans)
-            ? [
-                ...(expenseConflict ? ["expense", "other-expense"] : []),
-                ...(duplicatePlans ? ["plan", "other-plan"] : []),
-                ...(differentTotal ? ["total"] : []),
-                ...(differentPayment ? ["payment"] : []),
-                "confirm",
-            ]
-            : [];
-        const currentStep = conflictSteps[conflictStep];
-        const isConflictDecision = Boolean(currentStep && currentStep !== "confirm");
-        const canContinueConflict = currentStep === "expense" ? Boolean(chosenExpense)
-            : currentStep === "plan" ? Boolean(chosenPlan)
-            : currentStep === "total" ? expenseTotalSource !== null
-            : currentStep === "payment" ? expensePaymentSource !== null
-            : true;
-        const advanceExpenseLink = (submit: () => Promise<void>) => {
-            if (isConflictDecision) {
-                if (canContinueConflict) setConflictStep((step) => step + 1);
-            } else {
-                void submit();
-            }
-        };
-        const linkChanges = choicesReady && !paidExceedsTotal && selectedExpense
-            ? ([
-                ["Booking total", booking.totalCost, linkedTotal],
-                ["Planned cost", chosenPlan?.amount ?? plannedAmount ?? linkedTotal, linkedTotal],
-                ["Booking paid", booking.amountPaid, linkedPaid],
-                ["Booking refunded", booking.amountRefunded ?? 0, linkedRefunded],
-                ["Expense paid", chosenExpense && chosenExpense === linkedExpense ? booking.amountPaid : expensePaid, linkedPaid],
-                ["Expense refunded", chosenExpense && chosenExpense === linkedExpense ? booking.amountRefunded ?? 0 : expenseRefunded, linkedRefunded],
-            ] as const).filter(([, before, after]) => before !== after)
-            : [];
-        const expenseLinkDecisions = budgetAction?.bookingId === booking.id
-            && (budgetAction.kind === "link" || selectedPairIsEligible) && (
-            <>
-                {refundBlocksLink && (
-                    <InlineMessage variant="warning">
-                        Only a cancelled booking can link to an expense with a refund.
-                    </InlineMessage>
-                )}
-                {currentStep === "expense" && linkedExpense && selectedExpense && (
-                    <fieldset className="booking-expense-payment-offer" disabled={isBudgetPending}>
-                        <legend>Which expense should stay linked?</legend>
-                        {[linkedExpense, selectedExpense].map((expense) => (
-                            <label key={expense.id}>
-                                <input
-                                    type="radio"
-                                    name={`linked-expense-${booking.id}`}
-                                    checked={linkedExpenseChoice === expense.id}
-                                    onChange={() => {
-                                        setLinkedExpenseChoice(expense.id);
-                                        setDeleteOtherExpense(false);
-                                    }}
-                                />
-                                {expense.name} · {formatMoney(expense.amount, trip.currency, 2)}
-                                {expense.expenseDate && ` · ${formatDate(expense.expenseDate)}`}
-                            </label>
-                        ))}
-                    </fieldset>
-                )}
-                {currentStep === "other-expense" && otherExpense && (
-                    <fieldset className="booking-expense-payment-offer" disabled={isBudgetPending}>
-                        <legend>What should happen to “{otherExpense.name}”?</legend>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`other-expense-${booking.id}`}
-                                checked={!deleteOtherExpense}
-                                onChange={() => setDeleteOtherExpense(false)}
-                            />
-                            Keep separately
-                        </label>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`other-expense-${booking.id}`}
-                                checked={deleteOtherExpense}
-                                onChange={() => setDeleteOtherExpense(true)}
-                            />
-                            Delete “{otherExpense.name}”
-                        </label>
-                    </fieldset>
-                )}
-                {duplicatePlans && currentStep === "plan" && (
-                    <fieldset className="booking-expense-payment-offer" disabled={isBudgetPending}>
-                        <legend>Which planned cost should stay linked?</legend>
-                        {duplicatePlans.map((plan, index) => (
-                            <label key={plan.id}>
-                                <input
-                                    type="radio"
-                                    name={`linked-plan-${booking.id}`}
-                                    checked={linkedExpensePlanId === plan.id}
-                                    onChange={() => {
-                                        setLinkedExpensePlanId(plan.id);
-                                        setDeleteOtherPlan(false);
-                                    }}
-                                />
-                                {index === 0 ? "Booking" : "Expense"}
-                                {" · "}{plan.name} · {formatMoney(plan.amount, trip.currency, 2)}
-                            </label>
-                        ))}
-                    </fieldset>
-                )}
-                {otherPlan && currentStep === "other-plan" && (
-                    <fieldset className="booking-expense-payment-offer" disabled={isBudgetPending}>
-                        <legend>What should happen to the other planned cost, “{otherPlan.name}”?</legend>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`other-plan-${booking.id}`}
-                                checked={!deleteOtherPlan}
-                                onChange={() => setDeleteOtherPlan(false)}
-                            />
-                            Unlink “{otherPlan.name}”
-                        </label>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`other-plan-${booking.id}`}
-                                checked={deleteOtherPlan}
-                                onChange={() => setDeleteOtherPlan(true)}
-                            />
-                            Delete “{otherPlan.name}”
-                        </label>
-                    </fieldset>
-                )}
-                {differentTotal && plannedAmount != null && !refundBlocksLink && (!currentStep || currentStep === "total") && (
-                    <BookingTotalChoice
-                        name={`expense-total-${booking.id}`}
-                        bookingTotal={booking.totalCost}
-                        plannedTotal={plannedAmount}
-                        currency={trip.currency}
-                        source={expenseTotalSource}
-                        disabled={isBudgetPending}
-                        onChange={setExpenseTotalSource}
-                    />
-                )}
-                {differentPayment && !refundBlocksLink && (!currentStep || currentStep === "payment") && (
-                    <fieldset className="booking-expense-payment-offer" disabled={isBudgetPending}>
-                        <legend>Which payment should the booking and expense use?</legend>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`expense-payment-${booking.id}`}
-                                checked={expensePaymentSource === "Booking"}
-                                disabled={booking.amountPaid <= 0}
-                                onChange={() => setExpensePaymentSource("Booking")}
-                            />
-                            Booking · Paid {formatMoney(booking.amountPaid, trip.currency, 2)}
-                            {Boolean(booking.amountRefunded) &&
-                                ` · Refunded ${formatMoney(booking.amountRefunded, trip.currency, 2)}`}
-                        </label>
-                        <label>
-                            <input
-                                type="radio"
-                                name={`expense-payment-${booking.id}`}
-                                checked={expensePaymentSource === "Expense"}
-                                onChange={() => setExpensePaymentSource("Expense")}
-                            />
-                            Expense · Paid {formatMoney(expensePaid, trip.currency, 2)}
-                            {expenseRefunded > 0 && ` · Refunded ${formatMoney(expenseRefunded, trip.currency, 2)}`}
-                        </label>
-                        {booking.amountPaid <= 0 && (
-                            <small>An expense needs a recorded payment.</small>
-                        )}
-                    </fieldset>
-                )}
-                {paidExceedsTotal && !refundBlocksLink && (!currentStep || currentStep === "confirm") && (
-                    <InlineMessage variant="warning">
-                        Choose a total cost that covers the amount paid.
-                    </InlineMessage>
-                )}
-                {!refundBlocksLink && (currentStep === "confirm" || (!currentStep && linkChanges.length > 0)) && (
-                    <div className="booking-expense-payment-offer">
-                        <strong>Changes when linked</strong>
-                        {currentStep === "confirm" && (
-                            <>
-                                {chosenExpense && otherExpense && (
-                                    <span>Link “{chosenExpense.name}”. {deleteOtherExpense ? "Delete" : "Keep separately"} “{otherExpense.name}”.</span>
-                                )}
-                                {chosenPlan && otherPlan && (
-                                    <span>Link “{chosenPlan.name}”. {deleteOtherPlan ? "Delete" : "Unlink"} “{otherPlan.name}”.</span>
-                                )}
-                                {!duplicatePlans && selectedExpense?.plannedCostName && (
-                                    <span>Link planned cost “{selectedExpense.plannedCostName}”.</span>
-                                )}
-                            </>
-                        )}
-                        {linkChanges.map(([label, before, after]) => (
-                            <span key={label}>
-                                {label} {formatMoney(before, trip.currency, 2)}
-                                {" → "}{formatMoney(after, trip.currency, 2)}
-                            </span>
-                        ))}
-                    </div>
-                )}
-            </>
-        );
         const proposedExpenseAmount = Number(budgetDraft.amount);
         const proposedPaid = Math.round((proposedExpenseAmount + (booking.amountRefunded ?? 0)) * 100) / 100;
         const proposedTotal = Math.max(booking.totalCost ?? 0, proposedPaid);
@@ -2584,8 +2342,14 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                     </FormSurface>
                                 )}
                                 {budgetAction?.bookingId === booking.id && budgetAction.kind === "link" && (
-                                    <ExistingRecordLinkForm
+                                    <BookingFinancialLinkForm
                                         ariaLabel="Expense"
+                                        kind="expense"
+                                        booking={booking}
+                                        currency={trip.currency}
+                                        selectedExpense={selectedExpense}
+                                        linkedExpense={linkedExpense}
+                                        reviewExpense
                                         value={selectedExpenseId}
                                         options={unlinkedExpenses.map((expense) => ({
                                             value: expense.id,
@@ -2593,22 +2357,17 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                         }))}
                                         onChange={(value) => selectExpenseForLink(unlinkedExpenses.find((expense) => expense.id === value))}
                                         placeholder="Select an expense"
-                                        actionLabel={isConflictDecision ? "Next" : "Link expense"}
+                                        actionLabel="Link expense"
                                         pendingActionLabel="Linking…"
                                         isPending={isBudgetPending}
-                                        canSubmit={isConflictDecision ? canContinueConflict : canConfirmExpenseLink}
-                                        onSubmit={() => advanceExpenseLink(linkSelectedExpense)}
-                                        onBack={conflictStep > 0 ? () => setConflictStep((step) => step - 1) : undefined}
+                                        onConfirm={(choices) => {
+                                            if (choices) void linkSelectedExpense(choices);
+                                        }}
                                         onCancel={() => {
                                             setBudgetError(null);
                                             setBudgetAction(null);
                                         }}
-                                    >
-                                        {selectedExpense?.plannedCostName && !duplicatePlans && (
-                                            <small className="booking-plan-link-hint">Also links “{selectedExpense.plannedCostName}”.</small>
-                                        )}
-                                        {expenseLinkDecisions}
-                                    </ExistingRecordLinkForm>
+                                    />
                                 )}
                                 {budgetError && budgetErrorBookingId === booking.id && (
                                     <InlineMessage variant="error">{budgetError}</InlineMessage>
@@ -2673,8 +2432,15 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                     </div>
                                 )}
                                 {planLink && (
-                                    <ExistingRecordLinkForm
+                                    <BookingFinancialLinkForm
                                         ariaLabel="Planned cost"
+                                        kind="plan"
+                                        booking={booking}
+                                        currency={trip.currency}
+                                        selectedExpense={selectedExpense}
+                                        linkedExpense={linkedExpense}
+                                        reviewExpense={selectedPlanHasExpense}
+                                        canReviewExpense={selectedPairIsEligible}
                                         value={selectedPlan?.id ?? ""}
                                         options={availablePlans.map((plan) => ({
                                             value: plan.id,
@@ -2688,27 +2454,16 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                             setBudgetError(null);
                                         }}
                                         placeholder={isPlanListLoading ? "Loading planned costs…" : "Select a planned cost"}
-                                        actionLabel={isConflictDecision ? "Next" : "Link planned cost"}
+                                        actionLabel="Link planned cost"
                                         pendingActionLabel="Linking…"
                                         isPending={isBudgetPending}
-                                        canSubmit={selectedPlanHasExpense
-                                            ? selectedPairIsEligible && (isConflictDecision ? canContinueConflict : canConfirmExpenseLink)
-                                            : canConfirmPlanLink && Boolean(canLinkPlan) && !linkedExpense?.plannedCostId}
-                                        onSubmit={() => advanceExpenseLink(linkSelectedPlan)}
-                                        onBack={conflictStep > 0 ? () => setConflictStep((step) => step - 1) : undefined}
+                                        canSubmitStandalone={canConfirmPlanLink && Boolean(canLinkPlan) && !linkedExpense?.plannedCostId}
+                                        onConfirm={(choices) => void linkSelectedPlan(choices)}
                                         onCancel={() => setBudgetAction(null)}
                                     >
                                         {planListError && <InlineMessage variant="error">{planListError}</InlineMessage>}
                                         {!isPlanListLoading && !planListError && availablePlans.length === 0 && (
                                             <small className="booking-plan-link-hint">No planned costs available to link.</small>
-                                        )}
-                                        {selectedPairIsEligible && selectedExpense && (
-                                            <>
-                                    <small className="booking-plan-link-hint">
-                                        {expenseConflict || duplicatePlans ? "Currently linked to" : "Also links"} “{selectedExpense.name}”.
-                                    </small>
-                                                {expenseLinkDecisions}
-                                            </>
                                         )}
                                         {selectedPlanHasExpense && !selectedPairIsEligible && (
                                             <InlineMessage variant="warning">
@@ -2720,8 +2475,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                         {selectedPlan && !selectedPlanHasExpense && linkedExpense?.plannedCostId && (
                                             <InlineMessage variant="warning">The linked expense already has a planned cost.</InlineMessage>
                                         )}
-                                        {!selectedPlanHasExpense && differentPlanTotal && selectedPlan
-                                            && (!currentStep || currentStep === "total") && (
+                                        {!selectedPlanHasExpense && differentPlanTotal && selectedPlan && (
                                             <BookingTotalChoice
                                                 name={`plan-total-${booking.id}`}
                                                 bookingTotal={originalBookingTotal}
@@ -2733,11 +2487,10 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                                 onChange={setPlanTotalSource}
                                             />
                                         )}
-                                        {!selectedPlanHasExpense && planTotalTooLow && (!currentStep || currentStep === "confirm") && (
+                                        {!selectedPlanHasExpense && planTotalTooLow && (
                                             <InlineMessage variant="warning">Choose a total cost that covers the amount paid.</InlineMessage>
                                         )}
                                         {!selectedPlanHasExpense && canConfirmPlanLink && selectedPlan
-                                            && (!currentStep || currentStep === "confirm")
                                             && (originalBookingTotal !== proposedPlanTotal
                                                 || selectedPlan.amount !== proposedPlanTotal) && (
                                             <div className="booking-expense-payment-offer">
@@ -2754,7 +2507,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                             </div>
                                         )}
                                         {budgetError && <InlineMessage variant="error">{budgetError}</InlineMessage>}
-                                    </ExistingRecordLinkForm>
+                                    </BookingFinancialLinkForm>
                                 )}
                                 {isCreatingPlan && (
                                     <FormSurface

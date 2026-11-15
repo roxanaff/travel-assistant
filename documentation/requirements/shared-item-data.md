@@ -554,6 +554,14 @@ expense clears that booking link and retains any existing plan on the expense's 
 
 ### Resolve financial conflicts when linking
 
+The booking financial link form owns the decision sequence, selections, and preview
+shared by both pickers. The booking page still owns the selected record, loaded
+revisions, draft discard, and saving. The extraction preserves the existing labels,
+focus, stale-record checks, and request fields.
+The extraction passed the 116-test frontend suite, a final 34-test booking rerun,
+the production build and three Chromium scenarios. Independent review found no
+actionable issues. The browser runner was stopped after the scenarios passed.
+
 #### Expense conflicts
 
 Bookings show Add new and Link existing only for an empty slot of the selected type.
