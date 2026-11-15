@@ -372,6 +372,32 @@ flight dates and times, cross-core rejection, rollback, repeat upgrade and trip
 cascade. The EF snapshot has no pending model changes. Independent review found
 no actionable issues in the application paths.
 
+### Activity schedule storage
+
+Move each activity's date, time, duration and location to an event schedule on
+its own core. Use the required composite schedule reference used for bookings.
+The migration preserves activity IDs, costs, details, existing booking
+relationships, and pending reviews. Standalone and legacy-linked activities
+retain their duration as entered, including duration for an undated activity.
+The schedule constraint preserves zero-minute events produced by an earlier
+rounding migration. Activity forms still require a positive entered duration.
+
+Itinerary ordering and trip-date queries use the stored schedule. Trip-date edits,
+activity edits and legacy review decisions continue through the same validation
+and update the schedule. Include the moved fields in original and current
+review snapshots and preview restoration. Advance the core revision when an
+activity or its schedule changes, and remove its private core on activity
+deletion. A following slice will bind an eligible activity to the booking's
+schedule and adjust lifecycle rules for shared schedules.
+
+The full API run passed 148 cases and exposed an ordering query incompatible
+with SQLite and a deletion test assuming activities had no core. Both corrected
+cases and the linked-review regression passed the final focused run. PostgreSQL 17
+verified upgrade, rollback, repeat upgrade, cross-core rejection and trip cascade
+with a linked activity, a historical zero duration and an undated activity.
+The EF snapshot has no pending model changes. Independent review found no
+remaining actionable issues.
+
 The first storage chunk adds the four shared tables through `AddSharedItemStorage`. Foreign keys
 connect the tables to the trip through `ItemCore`. Primary keys enforce one cost and one payment
 total per core. Fixed schedule slots are unique, and multiple independent visits are supported.

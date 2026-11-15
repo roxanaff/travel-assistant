@@ -13,6 +13,14 @@ public class ItineraryItem
 
     public Trip Trip { get; set; } = null!;
 
+    public Guid ItemCoreId { get; set; }
+
+    public ItemCore ItemCore { get; set; } = null!;
+
+    public Guid ScheduleId { get; set; }
+
+    public ItemSchedule Schedule { get; set; } = null!;
+
     public Guid? BookingId { get; set; }
 
     public Booking? Booking { get; set; }
@@ -33,11 +41,23 @@ public class ItineraryItem
 
     public string Name { get; set; } = string.Empty;
 
-    public DateOnly? Date { get; set; }
+    public DateOnly? Date
+    {
+        get => Schedule.StartDate;
+        set => Schedule.StartDate = value;
+    }
 
-    public TimeOnly? StartTime { get; set; }
+    public TimeOnly? StartTime
+    {
+        get => Schedule.StartTime;
+        set => Schedule.StartTime = value;
+    }
 
-    public int? DurationMinutes { get; set; }
+    public int? DurationMinutes
+    {
+        get => Schedule.DurationMinutes;
+        set => Schedule.DurationMinutes = value;
+    }
 
     public TimeOnly? OpeningTime { get; set; }
 
@@ -47,7 +67,11 @@ public class ItineraryItem
 
     public decimal? Cost { get; set; }
 
-    public string? Location { get; set; }
+    public string? Location
+    {
+        get => Schedule.Location;
+        set => Schedule.Location = value;
+    }
 
     public string? ExternalLink { get; set; }
 

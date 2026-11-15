@@ -25,6 +25,50 @@ public sealed class BookingApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ActivitySchedulesRetainOrderAndDurationWhenTripDatesChange()
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "activity-schedule@example.com");
+        var trip = await CreateTripAsync(client);
+        var undated = await ReadJson(await client.PostAsJsonAsync($"{trip}/itinerary-items",
+            new CreateItineraryItemRequest("Museum", null, null, 90, null, null, null, 25,
+                "City centre", null, ItineraryPriority.Optional, null)));
+        var dateOnly = await ReadJson(await client.PostAsJsonAsync($"{trip}/itinerary-items",
+            new CreateItineraryItemRequest("Walk", new DateOnly(2027, 4, 2), null, 30, null, null, null, null,
+                null, null, ItineraryPriority.Optional, null)));
+        var scheduledId = await CreateActivityAsync(client, trip);
+        var updateTrip = new CreateTripRequest("Rome", null, new DateOnly(2027, 4, 8),
+            new DateOnly(2027, 4, 11), null, null, null, "EUR", null);
+        await ReadJson(await client.PutAsJsonAsync(trip, updateTrip));
+
+        var activities = (await ReadJson(await client.GetAsync($"{trip}/itinerary-items"))).EnumerateArray().ToArray();
+        Assert.Equal(scheduledId, activities[0].GetProperty("id").GetGuid());
+        Assert.Equal("2027-04-08", activities[0].GetProperty("date").GetString());
+        Assert.Equal("10:00:00", activities[0].GetProperty("startTime").GetString());
+        var dateOnlyId = dateOnly.GetProperty("id").GetGuid();
+        Assert.Equal(dateOnlyId, activities[1].GetProperty("id").GetGuid());
+        Assert.Equal(undated.GetProperty("id").GetGuid(), activities[2].GetProperty("id").GetGuid());
+        Assert.Equal(90, activities[2].GetProperty("durationMinutes").GetInt32());
+
+        await ReadJson(await client.PutAsJsonAsync(trip, updateTrip with { StartDate = null, EndDate = null }));
+        activities = (await ReadJson(await client.GetAsync($"{trip}/itinerary-items"))).EnumerateArray().ToArray();
+        var unscheduled = Assert.Single(activities, item => item.GetProperty("id").GetGuid() == scheduledId);
+        Assert.Equal(JsonValueKind.Null, unscheduled.GetProperty("date").ValueKind);
+        Assert.Equal(JsonValueKind.Null, unscheduled.GetProperty("startTime").ValueKind);
+        Assert.Equal(60, unscheduled.GetProperty("durationMinutes").GetInt32());
+        Assert.Equal("Rome airport", unscheduled.GetProperty("location").GetString());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{trip}/itinerary-items/{scheduledId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{trip}/itinerary-items/{dateOnlyId}")).StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
+        var remaining = await database.ItineraryItems.SingleAsync();
+        var schedule = await database.ItemSchedules.SingleAsync();
+        Assert.Equal(remaining.ScheduleId, schedule.Id);
+        Assert.Equal(remaining.ItemCoreId, (await database.ItemCores.SingleAsync()).Id);
+    }
+
+    [Fact]
     public async Task UserCanCreateRoundTripBookingOutsideTripDates()
     {
         using var client = CreateClient();
@@ -936,7 +980,11 @@ public sealed class BookingApiTests : IAsyncLifetime
         Assert.Null(expense.BookingId);
         Assert.True(expense.HasPendingDeletedBookingNotice);
         Assert.Equal(plannedCost.ItemCoreId, expense.ItemCoreId);
-        Assert.Equal(plannedCost.ItemCoreId, (await database.ItemCores.SingleAsync()).Id);
+        var retainedCoreIds = await database.ItemCores.Select(core => core.Id).ToListAsync();
+        Assert.Equal(2, retainedCoreIds.Count);
+        Assert.Contains(plannedCost.ItemCoreId, retainedCoreIds);
+        Assert.Contains(activity.ItemCoreId, retainedCoreIds);
+        Assert.Equal(activity.ScheduleId, (await database.ItemSchedules.SingleAsync()).Id);
         Assert.Equal(plannedCost.ItemCoreId, (await database.ItemCosts.SingleAsync()).ItemCoreId);
         Assert.Equal(expense.ItemCoreId, (await database.ItemPaymentTotals.SingleAsync()).ItemCoreId);
     }

@@ -108,7 +108,14 @@ public static class TripEndpoints
                 previousEndDate,
                 database);
 
-            await database.SaveChangesAsync();
+            try
+            {
+                await database.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict("An activity changed while saving this trip. Refresh and try again.");
+            }
             return Results.Ok(ToResponse(trip, unscheduledActivityCount));
         }).RequireAuthorization().WithName("UpdateTrip");
 
@@ -144,7 +151,7 @@ public static class TripEndpoints
         TravelAssistantDbContext database)
     {
         var scheduledItems = await database.ItineraryItems
-            .Where(item => item.TripId == trip.Id && item.Date != null)
+            .Where(item => item.TripId == trip.Id && item.Schedule.StartDate != null)
             .ToListAsync();
 
         if (scheduledItems.Count == 0)
@@ -158,6 +165,7 @@ public static class TripEndpoints
             {
                 item.Date = null;
                 item.StartTime = null;
+                item.ItemCore.Revision = Guid.NewGuid();
             }
 
             return scheduledItems.Count;
@@ -174,6 +182,7 @@ public static class TripEndpoints
                 foreach (var item in scheduledItems)
                 {
                     item.Date = item.Date!.Value.AddDays(startDateDifference);
+                    item.ItemCore.Revision = Guid.NewGuid();
                 }
 
                 return 0;
@@ -186,6 +195,7 @@ public static class TripEndpoints
         {
             item.Date = null;
             item.StartTime = null;
+            item.ItemCore.Revision = Guid.NewGuid();
             unscheduledCount++;
         }
 

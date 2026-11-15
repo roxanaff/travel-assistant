@@ -26,6 +26,7 @@ public static class LinkedRecordReviewEndpoints
                 object[] affected = edge.Target switch
                 {
                     Booking booking => [booking, booking.PrimarySchedule, booking.ItemCost, booking.PaymentTotals],
+                    ItineraryItem activity => [activity, activity.Schedule],
                     PlannedCost plan => [plan.ItemCost],
                     Expense expense => [expense.PaymentTotals],
                     _ => [edge.Target]

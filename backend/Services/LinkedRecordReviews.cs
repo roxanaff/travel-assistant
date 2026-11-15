@@ -48,6 +48,11 @@ public static class LinkedRecordReviews
         {
             updatedExpense.ItemCore.Revision = Guid.NewGuid();
         }
+        if (source is ItineraryItem activity && before is ItineraryItem originalActivity)
+        {
+            originalActivity.Schedule = (ItemSchedule)database.Entry(activity.Schedule).OriginalValues.ToObject();
+            activity.ItemCore.Revision = Guid.NewGuid();
+        }
         if (source is PlannedCost updatedPlan)
         {
             updatedPlan.ItemCore.Revision = Guid.NewGuid();
@@ -333,6 +338,13 @@ public static class LinkedRecordReviews
         {
             snapshot[nameof(ItemPaymentTotals.Paid)] = expense.PaymentTotals.Paid.ToString("G29", CultureInfo.InvariantCulture);
             snapshot[nameof(ItemPaymentTotals.Refunded)] = expense.PaymentTotals.Refunded.ToString("G29", CultureInfo.InvariantCulture);
+        }
+        if (target is ItineraryItem activity)
+        {
+            snapshot[nameof(ItineraryItem.Date)] = activity.Date;
+            snapshot[nameof(ItineraryItem.StartTime)] = activity.StartTime;
+            snapshot[nameof(ItineraryItem.DurationMinutes)] = activity.DurationMinutes;
+            snapshot[nameof(ItineraryItem.Location)] = activity.Location;
         }
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(snapshot)));
     }

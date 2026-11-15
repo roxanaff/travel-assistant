@@ -29,14 +29,17 @@ public static class ItineraryEndpoints
             var itineraryItems = await database.ItineraryItems
                 .Where(item => item.TripId == tripId)
                 .Include(item => item.Booking)
-                // Scheduled activities come first in chronological order; unscheduled ideas follow.
-                .OrderBy(item => item.Date == null)
-                .ThenBy(item => item.Date)
-                .ThenBy(item => item.StartTime)
-                .ThenBy(item => item.CreatedAtUtc)
                 .ToListAsync();
 
-            return Results.Ok(itineraryItems.Select(ToResponse));
+            // Scheduled activities come first in chronological order; unscheduled ideas follow.
+            var ordered = itineraryItems
+                .OrderBy(item => item.Date == null)
+                .ThenBy(item => item.Date)
+                .ThenBy(item => item.StartTime == null)
+                .ThenBy(item => item.StartTime)
+                .ThenBy(item => item.CreatedAtUtc);
+
+            return Results.Ok(ordered.Select(ToResponse));
         }).WithName("GetItineraryItems");
 
         routes.MapPost("/itinerary-items", async (Guid tripId, CreateItineraryItemRequest request, TravelAssistantDbContext database) =>
@@ -53,9 +56,17 @@ public static class ItineraryEndpoints
                 return Results.BadRequest(validationError);
             }
 
+            var core = new ItemCore { TripId = tripId };
             var itineraryItem = new ItineraryItem
             {
                 TripId = tripId,
+                ItemCore = core,
+                Schedule = new ItemSchedule
+                {
+                    ItemCore = core,
+                    Kind = ItemScheduleKind.Event,
+                    FixedSlot = ItemScheduleSlot.Primary
+                },
                 Name = request.Name.Trim(),
                 Date = request.Date,
                 StartTime = request.StartTime,
@@ -125,7 +136,14 @@ public static class ItineraryEndpoints
             itineraryItem.BookingRequired = request.BookingRequired;
 
             await LinkedRecordReviews.TrackAsync(database, itineraryItem);
-            await database.SaveChangesAsync();
+            try
+            {
+                await database.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict("The activity changed while saving. Refresh and try again.");
+            }
             return Results.Ok(ToResponse(itineraryItem));
         }).WithName("UpdateItineraryItem");
 
@@ -147,8 +165,16 @@ public static class ItineraryEndpoints
             }
 
             database.ItineraryItems.Remove(itineraryItem);
+            database.ItemCores.Remove(itineraryItem.ItemCore);
             await LinkedRecordReviews.ClearRecordAsync(database, tripId, id);
-            await database.SaveChangesAsync();
+            try
+            {
+                await database.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict("The activity changed while deleting it. Refresh and try again.");
+            }
             return Results.NoContent();
         }).WithName("DeleteItineraryItem");
 

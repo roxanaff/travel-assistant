@@ -133,7 +133,10 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
             itineraryItem.Property(item => item.Name).HasMaxLength(150).IsRequired();
             itineraryItem.Property(item => item.Category).HasConversion<string>().HasMaxLength(30);
             itineraryItem.Property(item => item.Cost).HasPrecision(12, 2);
-            itineraryItem.Property(item => item.Location).HasMaxLength(300);
+            itineraryItem.Ignore(item => item.Date);
+            itineraryItem.Ignore(item => item.StartTime);
+            itineraryItem.Ignore(item => item.DurationMinutes);
+            itineraryItem.Ignore(item => item.Location);
             itineraryItem.Property(item => item.ExternalLink).HasMaxLength(2000);
             itineraryItem.Property(item => item.Priority).HasConversion<string>().HasMaxLength(30).IsRequired();
             itineraryItem.Property(item => item.Note).HasMaxLength(1000);
@@ -152,6 +155,18 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
                 .WithMany(booking => booking.Activities)
                 .HasForeignKey(item => item.BookingId)
                 .OnDelete(DeleteBehavior.SetNull);
+            itineraryItem.HasOne(item => item.ItemCore)
+                .WithMany()
+                .HasForeignKey(item => new { item.TripId, item.ItemCoreId })
+                .HasPrincipalKey(item => new { item.TripId, item.Id })
+                .OnDelete(DeleteBehavior.NoAction);
+            itineraryItem.HasOne(item => item.Schedule)
+                .WithMany()
+                .HasForeignKey(item => new { item.ItemCoreId, item.ScheduleId })
+                .HasPrincipalKey(item => new { item.ItemCoreId, item.Id })
+                .OnDelete(DeleteBehavior.NoAction);
+            itineraryItem.Navigation(item => item.ItemCore).AutoInclude();
+            itineraryItem.Navigation(item => item.Schedule).AutoInclude();
         });
 
         modelBuilder.Entity<Booking>(booking =>
@@ -266,7 +281,10 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
                     "\"StartTime\" IS NULL OR \"StartDate\" IS NOT NULL");
                 table.HasCheckConstraint(
                     "CK_ItemSchedules_DurationWithoutEnd",
-                    "\"DurationMinutes\" IS NULL OR (\"DurationMinutes\" > 0 AND \"EndDate\" IS NULL AND \"EndTime\" IS NULL)");
+                    // An earlier itinerary migration rounded short events to zero minutes.
+                    "\"DurationMinutes\" IS NULL OR ((\"DurationMinutes\" > 0 OR "
+                    + "(\"DurationMinutes\" = 0 AND \"Kind\" = 'Event')) "
+                    + "AND \"EndDate\" IS NULL AND \"EndTime\" IS NULL)");
             });
         });
 
