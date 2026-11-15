@@ -493,13 +493,80 @@ test("a booking records actual spending directly and navigates to the expense", 
 
     await planRow.getByRole("button", { name: "Unlink", exact: true }).last().click();
     await expect(planRow.getByRole("link", { name: "Rome hotel", exact: true })).toHaveCount(0);
+    await expect(planRow.getByRole("link", { name: "Hotel deposit", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Bookings", exact: true }).click();
     await page.getByRole("button", { name: "Link existing planned cost" }).click();
-    await planForm.getByRole("combobox", { name: "Planned cost" }).selectOption(plans[0].id);
+    await planForm.getByLabel("Planned cost", { exact: true }).selectOption(plans[0].id);
+    await expect(planForm.getByText("Also links “Hotel deposit”.")).toBeVisible();
     await planForm.getByRole("button", { name: "Link planned cost", exact: true }).click();
     await planForm.getByRole("link", { name: "Rome lodging" }).click();
     await expect(planRow).toHaveClass(/budget-record-highlighted/);
     await expect(planRow.getByRole("link", { name: "Hotel deposit", exact: true })).toBeVisible();
+
+    await planRow.getByRole("link", { name: "Rome hotel", exact: true }).click();
+    await planForm.getByRole("button", { name: "Delete", exact: true }).click();
+    const deletePlan = page.getByRole("alertdialog", { name: "Delete linked planned cost?" });
+    await expect(deletePlan).toContainText("Rome lodging");
+    await deletePlan.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(planForm.getByRole("link", { name: "Rome lodging" })).toHaveCount(0);
+    await expect(expenseLink).toBeVisible();
+});
+
+test("linking a planned cost resolves the expense conflict before saving", async ({ page }) => {
+    await page.goto("/register");
+    await page.getByLabel("Name").fill("Budget traveller");
+    await page.getByLabel("Email").fill(`duplicate-plan-${Date.now()}@example.test`);
+    await page.getByLabel("Password").fill("password123");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("heading", { name: "Your trips" })).toBeVisible();
+
+    const { body: trip } = await browserRequest(page, `${api}/trips`, {
+        name: "Budget reconciliation",
+        startDate: "2027-04-02",
+        endDate: "2027-04-05",
+        currency: "EUR",
+    });
+    const tripApi = `${api}/trips/${trip.id}`;
+    const { body: booking } = await browserRequest(page, `${tripApi}/bookings`, {
+        name: "Rome hotel",
+        startDate: "2027-04-02",
+        totalCost: 200,
+        amountPaid: 150,
+    });
+    const bookingApi = `${tripApi}/bookings/${booking.id}`;
+    expect((await browserRequest(page, `${bookingApi}/expenses`, {
+        name: "Current deposit",
+        amount: 150,
+    })).status).toBe(201);
+    const { body: plan } = await browserRequest(page, `${tripApi}/planned-costs`, {
+        name: "Deposit budget",
+        amount: 175,
+    });
+    const { body: expense } = await browserRequest(page, `${tripApi}/expenses`, {
+        name: "Hotel deposit",
+        amount: 150,
+        plannedCostId: plan.id,
+    });
+
+    await page.goto(`/trips/${trip.id}/bookings`);
+    await page.getByRole("button", { name: "Expand Rome hotel details" }).click();
+    await page.getByRole("button", { name: "Link existing planned cost" }).click();
+    await page.getByLabel("Planned cost", { exact: true }).selectOption(plan.id);
+    await page.getByRole("radio", { name: "Hotel deposit · €150" }).check();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Keep separately" })).toBeChecked();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("radio", { name: "Booking · Total €200" }).check();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByText("Planned cost €175 → €200")).toBeVisible();
+    await page.getByRole("button", { name: "Link planned cost", exact: true }).click();
+    await page.getByRole("link", { name: "Deposit budget" }).click();
+    const row = page.locator(`#planned-cost-${plan.id}`);
+    await expect(row).toHaveClass(/budget-record-highlighted/);
+    await expect(row.getByRole("link", { name: "Hotel deposit", exact: true })).toBeVisible();
+    const savedExpenses = (await browserRequest(page, `${tripApi}/expenses`)).body;
+    expect(savedExpenses.find((entry: { id: string }) => entry.id === expense.id).plannedCostId).toBe(plan.id);
+    expect(savedExpenses.find((entry: { name: string }) => entry.name === "Current deposit").bookingId).toBeNull();
 });
 
 test("saved booking columns and budget amounts stay aligned", async ({ page }) => {
@@ -825,7 +892,7 @@ test("booking panels review each destination without leaving the card", async ({
     expect((await browserRequest(page, `${tripApi}/expenses`)).body[0].id).toBe(expense.id);
 });
 
-test("linked reviews apply exact fields and financial amounts without reciprocal warnings", async ({ page }) => {
+test("planned and actual amounts stay independent while booking activity reviews apply exact fields", async ({ page }) => {
     await page.goto("/register");
     await page.getByLabel("Name").fill("Review traveller");
     await page.getByLabel("Email").fill(`reviews-${Date.now()}@example.test`);
@@ -865,44 +932,21 @@ test("linked reviews apply exact fields and financial amounts without reciprocal
     await expect(expenseRow).toHaveClass(/budget-record-highlighted/);
     await expenseRow.getByRole("link", { name: "Museum budget", exact: true }).click();
     await expect(planRow).toHaveClass(/budget-record-highlighted/);
-    const planNotice = planRow.locator(".linked-record-warning");
-    await expect(planNotice).toContainText("Cost: €100 → €120");
-    const content = await planNotice.locator(".linked-record-warning-content").boundingBox();
-    const actions = await planNotice.locator(".linked-review-actions").boundingBox();
-    expect(actions!.x).toBeGreaterThan(content!.x + content!.width);
-    const update = await planNotice.getByRole("button", { name: "Update", exact: true }).boundingBox();
-    const keep = await planNotice.getByRole("button", { name: "Keep as is", exact: true }).boundingBox();
-    expect(keep!.y).toBeGreaterThan(update!.y);
-    await page.screenshot({ path: test.info().outputPath("financial-warning-desktop.png"), fullPage: true });
-    await planRow.getByRole("button", { name: "Update", exact: true }).click();
-    await expect(planRow.locator(".budget-item-amount")).toHaveText("€120");
+    await expect(planRow.locator(".budget-item-amount")).toHaveText("€100");
+    expect((await browserRequest(page, `${tripApi}/linked-record-reviews`)).body).toEqual([]);
     await browserRequest(page, `${tripApi}/planned-costs/${plan.id}`, { ...plan, amount: 140 }, "PUT");
     await page.reload();
-    await expect(expenseRow.locator(".linked-record-warning")).toContainText("Cost: €120 → €140");
-    await expenseRow.getByRole("button", { name: "Keep as is", exact: true }).click();
-    await page.reload();
-    await expect(expenseRow.locator(".linked-record-warning")).toHaveCount(0);
     await expect(expenseRow.locator(".budget-item-amount")).toHaveText("€120");
-    await browserRequest(page, `${tripApi}/planned-costs/${plan.id}`, { ...plan, amount: 160 }, "PUT");
-    await page.reload();
-    await expect(expenseRow.locator(".linked-record-warning")).toContainText("Cost: €140 → €160");
-    await page.setViewportSize({ width: 390, height: 844 });
-    const mobileWarning = expenseRow.locator(".linked-record-warning");
-    const mobileContent = await mobileWarning.locator(".linked-record-warning-content").boundingBox();
-    const mobileActions = await mobileWarning.locator(".linked-review-actions").boundingBox();
-    expect(mobileActions!.y).toBeGreaterThanOrEqual(mobileContent!.y + mobileContent!.height);
-    await page.screenshot({ path: test.info().outputPath("financial-warning-mobile.png"), fullPage: true });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await expenseRow.getByRole("button", { name: "Update", exact: true }).click();
-    await expect(expenseRow.locator(".budget-item-amount")).toHaveText("€160");
+    await expect(planRow.locator(".budget-item-amount")).toHaveText("€140");
+    expect((await browserRequest(page, `${tripApi}/linked-record-reviews`)).body).toEqual([]);
     await page.getByRole("link", { name: "Bookings", exact: true }).click();
     await page.getByRole("button", { name: "Expand Museum booking details" }).click();
     await page.getByRole("button", { name: "Link existing expense" }).click();
     await page.getByLabel("Expense", { exact: true }).selectOption(expense.id);
     await page.getByRole("radio", { name: "Booking · Total €200" }).check();
-    await page.getByRole("radio", { name: "Expense · Paid €160" }).check();
-    await expect(page.getByText("Planned cost €160 → €200")).toBeVisible();
-    await expect(page.getByText("Booking paid €100 → €160")).toBeVisible();
+    await page.getByRole("radio", { name: "Expense · Paid €120" }).check();
+    await expect(page.getByText("Planned cost €140 → €200")).toBeVisible();
+    await expect(page.getByText("Booking paid €100 → €120")).toBeVisible();
     await page.getByRole("button", { name: "Link expense", exact: true }).click();
     await expect(page.getByRole("link", { name: "Museum payment" })).toBeVisible();
     const planLink = page.getByRole("link", { name: "Museum budget", exact: true });
@@ -976,7 +1020,7 @@ test("linked reviews apply exact fields and financial amounts without reciprocal
     await expect(page.getByRole("link", { name: "Museum payment", exact: true })).toHaveCount(0);
     await planLink.click();
     const unlinkPlan = page.waitForResponse((response) => response.request().method() === "DELETE"
-        && response.url().endsWith(`/bookings/${booking.id}/planned-costs/${plan.id}`));
+        && response.url().endsWith(`/bookings/${booking.id}/planned-costs/${plan.id}?detachBooking=true`));
     await planRow.getByRole("button", { name: "Unlink", exact: true }).click();
     expect((await unlinkPlan).status()).toBe(204);
     await expect(planRow.locator(".budget-item-amount")).toHaveText("€250");

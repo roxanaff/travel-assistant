@@ -7,6 +7,41 @@ namespace TravelAssistant.Services;
 
 public static class FinancialUnlink
 {
+    public static async Task DetachBookingAsync(TravelAssistantDbContext database, Booking booking)
+    {
+        var expense = booking.Expense;
+        var retainPayments = expense?.SharesBookingPayment == true;
+        var retainCost = booking.ItemCost.PlannedCost is not null;
+        var originalCore = booking.ItemCore;
+        originalCore.Revision = Guid.NewGuid();
+
+        if (expense is not null)
+        {
+            if (!retainPayments)
+            {
+                expense.ItemCore.Revision = Guid.NewGuid();
+            }
+            await ClearBookingLinkAsync(database, expense);
+        }
+        if (!retainCost && !retainPayments) return;
+
+        var originalCost = booking.ItemCost;
+        var originalPayment = booking.PaymentTotals;
+        var newCore = new ItemCore { TripId = booking.TripId };
+        database.ItemCores.Add(newCore);
+        booking.ItemCore = newCore;
+        booking.ItemCost = new ItemCost { ItemCore = newCore, Cost = originalCost.Cost };
+        booking.PaymentTotals = new ItemPaymentTotals
+        {
+            ItemCore = newCore,
+            Paid = originalPayment.Paid,
+            Refunded = originalPayment.Refunded
+        };
+        database.ChangeTracker.DetectChanges();
+        if (!retainCost) database.ItemCosts.Remove(originalCost);
+        if (!retainPayments) database.ItemPaymentTotals.Remove(originalPayment);
+    }
+
     public static async Task DetachExpenseAsync(
         TravelAssistantDbContext database, Expense expense, bool keepBookingCostAndPayment)
     {

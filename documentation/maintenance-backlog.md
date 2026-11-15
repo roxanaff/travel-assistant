@@ -22,6 +22,9 @@ Add confirmed bugs here with a concise description, affected area, reproduction 
 
 - [P2] Sign-in form — During the UI pass, add more vertical space between the form-level error
   message and the first field. Check the spacing when the message wraps on a narrow screen.
+- [P2] Linking forms — During the UI pass, explore showing one decision at a time when linking requires
+  several choices, such as selecting a planned cost, deciding what happens to the other plan, and choosing
+  a total and payment. Show a short summary of changes before confirming.
 - [P2] Expenses — Within each category, keep entries ordered by expense date. Add user-selectable sorting options
   later; implement this separately from the booking work.
 - [P1] Workspace view state — Remember view choices when moving between workspace tabs instead of resetting them.

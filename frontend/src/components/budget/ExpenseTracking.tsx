@@ -6,7 +6,8 @@ import { Pencil, Trash2 } from "lucide-react";
 import {
     createExpense, deleteExpense as deleteExpenseApi, getExpenses, unlinkPlannedCostExpense, updateExpense, type ExpenseRequest,
 } from "../../api/expensesApi";
-import { unlinkBookingExpense } from "../../api/bookingsApi";
+import { deleteBooking, unlinkBookingExpense } from "../../api/bookingsApi";
+import { deletePlannedCost } from "../../api/plannedCostsApi";
 import { useNavigationCardFocus } from "../../utils/useNavigationCardFocus";
 import { expenseCategories, type Expense, type NewExpenseForm } from "../../types/expense";
 import { localToday } from "../../utils/localToday";
@@ -539,8 +540,13 @@ function ExpenseTrackingContent({ trip, onFormOpenChange, refreshKey, onLinkedPl
                                                         recordId={expense.bookingId}
                                                         name={expense.bookingName}
                                                         label="Booking"
+                                                        onDelete={async () => {
+                                                            await deleteBooking(trip.id, expense.bookingId!);
+                                                            setExpenseLoadVersion((version) => version + 1);
+                                                            onLinkedPlanChange?.();
+                                                        }}
                                                         onUnlink={async () => {
-                                                            await unlinkBookingExpense(trip.id, expense.bookingId!, expense.id);
+                                                            await unlinkBookingExpense(trip.id, expense.bookingId!, expense.id, true);
                                                             setIsLoading(true);
                                                             setExpenseLoadVersion((version) => version + 1);
                                                             if (expense.plannedCostId) onLinkedPlanChange?.();
@@ -553,6 +559,11 @@ function ExpenseTrackingContent({ trip, onFormOpenChange, refreshKey, onLinkedPl
                                                         recordId={expense.plannedCostId}
                                                         name={expense.plannedCostName}
                                                         label="Planned cost"
+                                                        onDelete={async () => {
+                                                            await deletePlannedCost(trip.id, expense.plannedCostId!);
+                                                            setExpenseLoadVersion((version) => version + 1);
+                                                            onLinkedPlanChange?.();
+                                                        }}
                                                         onUnlink={async () => {
                                                             await unlinkPlannedCostExpense(trip.id, expense.plannedCostId!, expense.id, "plan");
                                                             setIsLoading(true);

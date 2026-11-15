@@ -225,6 +225,11 @@ linked only to a planned cost is still eligible to link to a booking.
 Unlink requests identify one entry to detach from its entire shared group. Every other entry
 stays in the group. Related navigation derives from group membership, so no pairwise link
 remains between the detached entry and any of the remaining entries.
+On financial rows, the action targets the entry named on the link. Unlinking a
+booking preserves the planned cost and expense as a pair and keeps the booking's
+total and payment. The booking's legacy activity links remain in place until
+activity relationships move to shared storage.
+Financial links offer **Unlink** and a confirmed **Delete** for the named entry.
 Clone only the shared facts the detached entry uses into a new item/schedule/financial record;
 keep original entry IDs and local data. Remaining parts keep their current values. An event activity
 gets its current event facts. Detaching a pass visit or hotel check-in preserves its title, dates
@@ -546,8 +551,74 @@ cost copies Cost and clears the expense's reference to that plan. The booking an
 remaining financial entry keep their existing values and core. A plan without an expense
 can also be detached. For a legacy booking link across separate cores, unlinking the
 expense clears that booking link and retains any existing plan on the expense's core.
-When both sides already have a planned cost, leave the entries separate until the duplicate
-selection and retention choices are available.
+
+### Resolve financial conflicts when linking
+
+#### Expense conflicts
+
+Bookings show Add new and Link existing only for an empty slot of the selected type.
+Pickers list entries of that type with no booking link, including entries with a
+financial counterpart. An occupied slot can require a choice only when an entry
+selected for the other slot brings its counterpart along.
+
+The existing expense-link command resolves an occupied expense slot when the
+incoming expense brings a planned cost into the booking's empty planned-cost slot. The submitted
+selection includes the current expense ID and revision, the expense to link, and
+whether to delete the other expense. The existing plan and payment decisions remain
+independent. Both pickers can start the same merge when the incoming plan has an expense.
+Validate all selections under the existing serializable transaction, then move or detach
+entries before saving. Keep each losing entry's original fields and amounts when separated.
+Remove only financial rows with no remaining owner. Older separate-core booking expenses
+retain their existing relationships and must be unlinked before using the merge.
+
+When the link would replace a planned cost or expense, present the applicable decisions
+in sequence. Show the selected entries, the disposition of the other entries, and any
+amount changes on the final confirmation. Cancel does not save any choices.
+Expense choices show the name, amount and payment date when available. The standalone
+planned-cost command requires an empty planned-cost slot and leaves the recorded
+payment and expense intact.
+
+All 149 API tests, 116 frontend tests, the production build and three Chromium
+scenarios passed. The combined browser case resolves two expense and two plan
+identities before saving. The final date and precision changes passed 34 focused
+frontend tests and the build. Independent review found no remaining issues.
+
+The subsequent empty-slot rules passed nine focused API cases and a Chromium
+scenario covering the expense conflict opened from the planned-cost picker.
+Independent review found no actionable issues.
+
+Planned and actual amounts remain independent. Editing either amount does not prompt
+to copy it to the other. Existing reviews between a planned cost and an expense are
+ignored and cannot be applied.
+
+The linking forms use **Cancel** to exit without saving. The duplicate-plan choices
+name the plan to unlink or delete.
+
+Financial link controls passed all 144 API tests, all 114 frontend tests, the
+production build and three Chromium scenarios. The scenarios verified unlinking the
+booking while keeping the plan and expense together, relinking the pair, and
+deleting a planned cost from Bookings while keeping its expense. The browser runner
+was stopped after all scenarios passed. Independent review found no remaining issues.
+
+When the booking and selected expense each have a planned cost, choose which named plan
+joins the group independently of the shared total and payment choices. Keep the other
+plan separate by default, with its original amount and details, or explicitly delete it.
+The request identifies both plans alongside the booking and expense core revisions.
+The serializable merge validates the current pair and applies all changes in one save.
+The losing booking plan can reuse the existing detach operation. A losing expense-side
+plan kept separately retains its original cost and core as the expense moves away.
+Clear obsolete relationship reviews. The expense and selected plan keep their IDs.
+No schema change is required.
+
+The relational tests cover both plan choices, both outcomes for the other plan, and
+retries. All 114 frontend tests and the production build passed. Chromium verified
+choosing the expense plan with the booking total, deleting the other plan, and
+highlighting the linked plan in Budget. The runner was stopped after the scenario
+passed. Independent review found no actionable issues.
+
+After the wording and amount-review changes, seven focused API cases, all 114 frontend
+tests, the production build and both Chromium scenarios passed. Independent review
+found no remaining issues.
 
 ### Add a new planned cost from a booking
 
@@ -561,14 +632,23 @@ a separate plan. Advance the core revision and handle duplicate and stale writes
 changing any amounts. Return the booking projection for immediate link display. No schema
 change is required. Linking existing plans remains a separate flow.
 
-### Link an existing standalone planned cost to a booking
+### Link an existing planned cost to a booking
 
-For an empty booking plan slot, offer the existing-record selector with unbooked plans
-that have no expense. Keep the plan ID, name and category. When the amounts differ, use
+Either picker can bring a linked planned cost and expense into an eligible booking.
+The selected counterpart is named before confirmation. The planned-cost picker uses the expense link flow for these pairs,
+including its total, payment and refund rules, and keeps the standalone plan
+command for plans without an expense. To submit a pair from the planned-cost picker,
+the loaded expense must reference that plan, be unbooked and have the same core revision.
+A booking with an occupied expense slot can still link a standalone plan.
+Opening the planned-cost picker reloads both lists so an outdated snapshot can be refreshed.
+All 116 frontend tests and three Chromium scenarios passed, including linking a pair
+from the planned-cost picker. The final snapshot refresh passed 34 focused tests and
+the production build. Independent review found no remaining issues.
+
+The standalone path keeps the plan ID, name and category. When the amounts differ, use
 actual-value radio choices and show which entry's amount will change. An unknown booking
 total takes the planned amount with a preview. The chosen total must be positive and
-cover the existing gross payment. Existing plans with an expense continue through the
-expense-linking flow; occupied plan slots remain subject to the duplicate-entry work.
+cover the existing gross payment.
 
 In the owned booking route, validate both revisions and the source and target slots
 in a serializable transaction. Reparent the standalone plan to the booking's cost and

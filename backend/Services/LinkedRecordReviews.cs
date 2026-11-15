@@ -643,18 +643,6 @@ public static class LinkedRecordReviews
                     result.Add(new Edge(expense, linkedBooking));
                 }
             }
-            if (expense.PlannedCostId is Guid planId
-                && !await database.Bookings.AnyAsync(item => item.ItemCoreId == expense.ItemCoreId))
-            {
-                var plan = await database.PlannedCosts.SingleOrDefaultAsync(item => item.TripId == tripId && item.Id == planId);
-                if (plan is not null) result.Add(new Edge(expense, plan));
-            }
-        }
-        else if (source is PlannedCost plan
-            && !await database.Bookings.AnyAsync(item => item.ItemCoreId == plan.ItemCoreId))
-        {
-            var planExpense = await database.Expenses.SingleOrDefaultAsync(item => item.TripId == tripId && item.PlannedCostId == plan.Id);
-            if (planExpense is not null) result.Add(new Edge(plan, planExpense));
         }
         return result;
     }

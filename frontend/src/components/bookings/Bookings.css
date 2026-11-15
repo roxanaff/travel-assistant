@@ -410,6 +410,19 @@
     min-width: 0;
 }
 
+.booking-plan-link-hint {
+    flex-basis: 100%;
+}
+
+.booking-related-budget .budget-record-link {
+    font-size: inherit;
+    gap: 8px 12px;
+}
+
+.booking-related-budget .budget-record-link > .text-button {
+    padding: 0;
+}
+
 .booking-payment-actions,
 .booking-budget-record,
 .booking-budget-actions {

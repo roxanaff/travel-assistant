@@ -103,10 +103,6 @@ public static class ExpenseEndpoints
             };
 
             database.Expenses.Add(expense);
-            if (plan is not null && booking is null)
-            {
-                await LinkedRecordReviews.InitialiseExpenseLinkAsync(database, plan, expense);
-            }
             try
             {
                 await database.SaveChangesAsync();

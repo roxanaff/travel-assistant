@@ -326,6 +326,129 @@ describe("booking expense actions", () => {
         expect(await screen.findByText("Partially paid", { selector: ".booking-financial-status-pill" })).toBeTruthy();
     });
 
+    it("requires a plan choice and defaults to keeping the other plan separately", async () => {
+        const user = userEvent.setup();
+        const bookingPlan = { id: "booking-plan", name: "Hotel budget" };
+        const expense = { ...existingExpense, plannedCostName: "Deposit budget", plannedAmount: 180 };
+        bookingsApi.getBookings.mockResolvedValue([{ ...hotel, plannedCost: bookingPlan }]);
+        expensesApi.getExpenses.mockResolvedValue([expense]);
+        bookingsApi.linkBookingExpense.mockResolvedValue({
+            ...expense,
+            bookingId: hotel.id,
+            booking: { ...hotel, plannedCost: bookingPlan },
+        });
+
+        renderBookings();
+        await user.click(await screen.findByRole("button", { name: "Expand Hotel Rome details" }));
+        expect(screen.queryByRole("button", { name: "Link existing planned cost" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Add new planned cost" })).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Link existing expense" }));
+        await user.selectOptions(screen.getByLabelText("Expense"), expense.id);
+        const next = () => screen.getByRole("button", { name: "Next", exact: true });
+        expect(next()).toHaveProperty("disabled", true);
+        await user.click(screen.getByRole("radio", { name: "Expense · Deposit budget · €180" }));
+        await user.click(next());
+        await user.click(screen.getByRole("radio", { name: "Delete “Hotel budget”" }));
+        await user.click(screen.getByRole("button", { name: "Back" }));
+        await user.click(screen.getByRole("radio", { name: "Booking · Hotel budget · €200" }));
+        await user.click(next());
+        expect(screen.getByRole("radio", { name: "Unlink “Deposit budget”" })).toHaveProperty("checked", true);
+        await user.click(next());
+        await user.click(screen.getByRole("radio", { name: "Booking · Total €200" }));
+        await user.click(next());
+        await user.click(screen.getByRole("radio", { name: "Booking · Paid €150" }));
+        await user.click(next());
+        expect(screen.queryByText("Planned cost €180 → €200")).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Link expense", exact: true }));
+
+        await waitFor(() => expect(bookingsApi.linkBookingExpense).toHaveBeenCalledWith(trip.id, hotel.id, expense.id, {
+            bookingRevision: hotel.revision,
+            expenseRevision: expense.revision,
+            paymentSource: "Booking",
+            totalSource: "Booking",
+            duplicatePlans: {
+                bookingPlanId: bookingPlan.id,
+                expensePlanId: expense.plannedCostId,
+                linkedPlanId: bookingPlan.id,
+                deleteOtherPlan: false,
+            },
+        }));
+    });
+
+    it("links a planned cost and its expense through the same payment choices as the expense picker", async () => {
+        const user = userEvent.setup();
+        const expense = { ...existingExpense, plannedCostName: "Rome lodging", plannedAmount: 175 };
+        const plan = {
+            id: expense.plannedCostId,
+            name: expense.plannedCostName,
+            amount: expense.plannedAmount,
+            expenseId: expense.id,
+            revision: expense.revision,
+        };
+        expensesApi.getExpenses.mockResolvedValue([expense]);
+        plannedCostsApi.getPlannedCosts.mockResolvedValue([plan]);
+        bookingsApi.linkBookingExpense.mockResolvedValue({
+            ...expense,
+            bookingId: hotel.id,
+            booking: { ...hotel, totalCost: 175, amountPaid: 100, plannedCost: plan },
+        });
+        renderBookings();
+        await user.click(await screen.findByRole("button", { name: "Expand Hotel Rome details" }));
+        await user.click(screen.getByRole("button", { name: "Link existing expense" }));
+        await user.selectOptions(screen.getByLabelText("Expense"), expense.id);
+        expect(screen.getByText("Also links “Rome lodging”.")).toBeTruthy();
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+        await user.click(screen.getByRole("button", { name: "Link existing planned cost" }));
+        const section = within(screen.getByRole("region", { name: "Planned cost for Hotel Rome" }));
+        await section.findByRole("option", { name: "Rome lodging · €175" });
+        await user.selectOptions(section.getByRole("combobox"), plan.id!);
+        expect(section.getByText("Also links “Hotel deposit”.")).toBeTruthy();
+        const submit = section.getByRole("button", { name: "Link planned cost" });
+        expect(submit).toHaveProperty("disabled", true);
+        await user.click(section.getByRole("radio", { name: "Planned cost · Total €175" }));
+        await user.click(section.getByRole("radio", { name: "Expense · Paid €100" }));
+        await user.click(submit);
+
+        expect(await section.findByRole("link", { name: plan.name })).toBeTruthy();
+        expect(bookingsApi.linkBookingExpense).toHaveBeenCalledWith(trip.id, hotel.id, expense.id, {
+            bookingRevision: hotel.revision,
+            expenseRevision: expense.revision,
+            paymentSource: "Expense",
+            totalSource: "PlannedCost",
+        });
+        expect(bookingsApi.linkBookingPlannedCost).not.toHaveBeenCalled();
+    });
+
+    it("asks which expense to link when a paired plan is selected for a booking with an expense", async () => {
+        const user = userEvent.setup();
+        const plan = { id: "plan-1", name: "Paired plan", amount: 175, expenseId: existingExpense.id, revision: existingExpense.revision };
+        const bookedExpense = {
+            ...existingExpense, id: "booking-expense", name: "Current deposit", amount: 150,
+            bookingId: hotel.id, plannedCostId: null, sharesBookingPayment: true, revision: hotel.revision,
+        };
+        bookingsApi.getBookings.mockResolvedValue([{ ...hotel, expenseId: bookedExpense.id }]);
+        expensesApi.getExpenses.mockResolvedValue([bookedExpense, existingExpense]);
+        plannedCostsApi.getPlannedCosts.mockResolvedValue([
+            plan,
+            { ...plan, id: "standalone", name: "Standalone plan", expenseId: null },
+        ]);
+        renderBookings();
+        await user.click(await screen.findByRole("button", { name: "Expand Hotel Rome details" }));
+        expect(screen.queryByRole("button", { name: "Link existing expense" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Add new expense" })).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Link existing planned cost" }));
+        await screen.findByRole("option", { name: "Standalone plan · €175" });
+        await user.selectOptions(screen.getByLabelText("Planned cost"), plan.id);
+        expect(screen.getByText("Which expense should stay linked?")).toBeTruthy();
+        expect(screen.queryByText("Which total cost should the booking and plan use?")).toBeNull();
+        await user.click(screen.getByRole("radio", { name: "Current deposit · €150 · 1 Mar 2027" }));
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(screen.getByRole("radio", { name: "Keep separately" })).toHaveProperty("checked", true);
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(bookingsApi.linkBookingExpense).not.toHaveBeenCalled();
+    });
+
     it("requires a total choice before linking a standalone plan and previews the affected entry", async () => {
         const user = userEvent.setup();
         const plan = { id: "plan-1", name: "Rome lodging", revision: "plan-revision", amount: 125.5 };
@@ -341,7 +464,10 @@ describe("booking expense actions", () => {
         await user.click(screen.getByRole("button", { name: "Link existing planned cost" }));
         const section = within(screen.getByRole("region", { name: "Planned cost for Hotel Rome" }));
         await section.findByRole("option", { name: "Rome lodging · €125.5" });
-        expect(section.queryByRole("option", { name: /Already/ })).toBeNull();
+        expect(section.queryByRole("option", { name: /Already booked/ })).toBeNull();
+        await user.selectOptions(section.getByRole("combobox"), "plan-2");
+        expect(section.getByText(/aren’t available to link together/)).toBeTruthy();
+        expect(section.getByRole("button", { name: "Link planned cost" })).toHaveProperty("disabled", true);
         await user.selectOptions(section.getByRole("combobox"), plan.id);
         const submit = section.getByRole("button", { name: "Link planned cost" }) as HTMLButtonElement;
         expect(submit.disabled).toBe(true);
@@ -463,7 +589,7 @@ describe("booking expense actions", () => {
         const budget = screen.getByRole("region", { name: "Expenses for Hotel Rome" });
         expect(within(budget).getByRole("status").textContent).toContain("Only a cancelled booking");
         expect(screen.getByRole("button", { name: "Link expense" })).toHaveProperty("disabled", true);
-        await user.click(screen.getByRole("button", { name: "Keep separate" }));
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
         expect(screen.queryByLabelText("Expense")).toBeNull();
         expect(bookingsApi.linkBookingExpense).not.toHaveBeenCalled();
     });

@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 
 import { createPlannedCost, deletePlannedCost, getPlannedCosts, updatePlannedCost } from "../../api/plannedCostsApi";
-import { createExpense, unlinkPlannedCostExpense } from "../../api/expensesApi";
-import { unlinkBookingPlannedCost } from "../../api/bookingsApi";
+import { createExpense, deleteExpense, unlinkPlannedCostExpense } from "../../api/expensesApi";
+import { deleteBooking, unlinkBookingPlannedCost } from "../../api/bookingsApi";
 import type { Trip } from "../../types/trip";
 import {
     createEmptyPlannedCostForm,
@@ -390,6 +390,10 @@ export function PlannedBudget({ trip, onFormOpenChange, onExpenseAdded, refreshK
                                                         recordId={cost.expenseId}
                                                         name={cost.expenseName}
                                                         label="Expense"
+                                                        onDelete={async () => {
+                                                            await deleteExpense(trip.id, cost.expenseId!);
+                                                            refreshRelatedCosts();
+                                                        }}
                                                         onUnlink={async () => {
                                                             await unlinkPlannedCostExpense(trip.id, cost.id, cost.expenseId!, "expense");
                                                             refreshRelatedCosts();
@@ -415,8 +419,12 @@ export function PlannedBudget({ trip, onFormOpenChange, onExpenseAdded, refreshK
                                                         recordId={cost.bookingId}
                                                         name={cost.bookingName}
                                                         label="Booking"
+                                                        onDelete={async () => {
+                                                            await deleteBooking(trip.id, cost.bookingId!);
+                                                            refreshRelatedCosts();
+                                                        }}
                                                         onUnlink={async () => {
-                                                            await unlinkBookingPlannedCost(trip.id, cost.bookingId!, cost.id);
+                                                            await unlinkBookingPlannedCost(trip.id, cost.bookingId!, cost.id, true);
                                                             refreshRelatedCosts();
                                                         }}
                                                     />

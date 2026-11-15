@@ -10,11 +10,25 @@ export type BookingActivityRole = "General" | "Outbound" | "Return";
 export type BookingExpensePaymentSource = "Booking" | "Expense";
 export type BookingExpenseTotalSource = "Booking" | "PlannedCost";
 
+type DuplicatePlanSelection = {
+    bookingPlanId: string;
+    expensePlanId: string;
+    linkedPlanId: string;
+    deleteOtherPlan: boolean;
+};
+
 type BookingExpenseLinkSelection = {
     bookingRevision: string;
     expenseRevision: string;
     paymentSource: BookingExpensePaymentSource | null;
     totalSource: BookingExpenseTotalSource | null;
+    duplicatePlans?: DuplicatePlanSelection;
+    duplicateExpenses?: {
+        bookingExpenseId: string;
+        bookingExpenseRevision: string;
+        linkedExpenseId: string;
+        deleteOtherExpense: boolean;
+    };
 };
 
 export const bookingExpensePaymentUpdate = (booking: Booking, amount: number) => ({
@@ -250,17 +264,23 @@ export async function unlinkBookingExpense(
     tripId: string,
     bookingId: string,
     expenseId: string,
+    detachBooking = false,
 ): Promise<void> {
     const response = await apiFetch(
-        `${bookingsUrl(tripId)}/${bookingId}/expenses/${expenseId}`,
+        `${bookingsUrl(tripId)}/${bookingId}/expenses/${expenseId}${detachBooking ? "?detachBooking=true" : ""}`,
         { method: "DELETE" },
     );
     await throwIfApiError(response, "Could not unlink this expense.");
 }
 
-export async function unlinkBookingPlannedCost(tripId: string, bookingId: string, planId: string): Promise<void> {
+export async function unlinkBookingPlannedCost(
+    tripId: string,
+    bookingId: string,
+    planId: string,
+    detachBooking = false,
+): Promise<void> {
     const response = await apiFetch(
-        `${bookingsUrl(tripId)}/${bookingId}/planned-costs/${planId}`,
+        `${bookingsUrl(tripId)}/${bookingId}/planned-costs/${planId}${detachBooking ? "?detachBooking=true" : ""}`,
         { method: "DELETE" },
     );
     await throwIfApiError(response, "Could not unlink this planned cost.");

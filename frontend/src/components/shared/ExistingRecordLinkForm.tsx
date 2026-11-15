@@ -24,6 +24,7 @@ interface ExistingRecordLinkFormProps extends ExistingRecordLinkSelect {
     cancelLabel?: string;
     onSubmit: () => void;
     onCancel: () => void;
+    onBack?: () => void;
     secondarySelect?: ExistingRecordLinkSelect;
     children?: ReactNode;
 }
@@ -42,6 +43,7 @@ export function ExistingRecordLinkForm({
     cancelLabel = "Cancel",
     onSubmit,
     onCancel,
+    onBack,
     secondarySelect,
     children,
 }: ExistingRecordLinkFormProps) {
@@ -77,6 +79,11 @@ export function ExistingRecordLinkForm({
             )}
             {children}
             <div className="existing-record-link-actions">
+                {onBack && (
+                    <button className="text-button" type="button" disabled={isPending} onClick={onBack}>
+                        Back
+                    </button>
+                )}
                 <button
                     className="primary-button"
                     type="button"

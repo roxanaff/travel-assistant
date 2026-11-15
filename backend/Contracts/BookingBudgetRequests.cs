@@ -37,7 +37,21 @@ public record BookingExpenseLinkSelection(
     Guid BookingRevision,
     Guid ExpenseRevision,
     BookingExpensePaymentSource? PaymentSource,
-    BookingExpenseTotalSource? TotalSource = null);
+    BookingExpenseTotalSource? TotalSource = null,
+    DuplicatePlanSelection? DuplicatePlans = null,
+    DuplicateExpenseSelection? DuplicateExpenses = null);
+
+public record DuplicateExpenseSelection(
+    Guid BookingExpenseId,
+    Guid BookingExpenseRevision,
+    Guid LinkedExpenseId,
+    bool DeleteOtherExpense);
+
+public record DuplicatePlanSelection(
+    Guid BookingPlanId,
+    Guid ExpensePlanId,
+    Guid LinkedPlanId,
+    bool DeleteOtherPlan);
 
 public enum BookingExpenseTotalSource
 {

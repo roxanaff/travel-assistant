@@ -232,6 +232,67 @@ public sealed class BookingApiTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LinkingExpenseResolvesDuplicatePlans(bool linkExpensePlan, bool deleteOther)
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "merge-plans@example.com");
+        var trip = await CreateTripAsync(client);
+        var booking = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings",
+            CreateBookingRequest(totalCost: 200, amountPaid: 150)));
+        var bookingId = booking.GetProperty("id").GetGuid();
+        var bookingPath = $"{trip}/bookings/{bookingId}";
+        booking = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/planned-costs",
+            new CreateBookingPlannedCostRequest("Booked plan", null, booking.GetProperty("revision").GetGuid())));
+        var bookingPlanId = booking.GetProperty("plannedCost").GetProperty("id").GetGuid();
+        var plan = await ReadJson(await client.PostAsJsonAsync($"{trip}/planned-costs",
+            new CreatePlannedCostRequest("Expense plan", PlannedCostCategory.TravelToFrom, 175)));
+        var expensePlanId = plan.GetProperty("id").GetGuid();
+        var expense = await ReadJson(await client.PostAsJsonAsync($"{trip}/expenses",
+            new CreateExpenseRequest("Deposit", null, 150, null, expensePlanId)));
+        var expenseId = expense.GetProperty("id").GetGuid();
+        var linkPath = $"{bookingPath}/expenses/{expenseId}";
+        var totalSource = linkExpensePlan && !deleteOther
+            ? BookingExpenseTotalSource.PlannedCost
+            : BookingExpenseTotalSource.Booking;
+        var choice = SharedExpenseSelection(booking, expense, null, totalSource);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(linkPath, choice)).StatusCode);
+        var selectedPlanId = linkExpensePlan ? expensePlanId : bookingPlanId;
+        var otherPlanId = linkExpensePlan ? bookingPlanId : expensePlanId;
+        var selection = choice.Selection! with
+        {
+            DuplicatePlans = new DuplicatePlanSelection(bookingPlanId, expensePlanId, selectedPlanId, deleteOther)
+        };
+        var invalid = selection with { DuplicatePlans = selection.DuplicatePlans! with { LinkedPlanId = Guid.NewGuid() } };
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(linkPath,
+            new LinkBookingExpenseRequest(invalid))).StatusCode);
+
+        var request = new LinkBookingExpenseRequest(selection);
+        var linked = await ReadJson(await client.PostAsJsonAsync(linkPath, request));
+        Assert.Equal(selectedPlanId, linked.GetProperty("plannedCostId").GetGuid());
+        Assert.Equal(selectedPlanId, linked.GetProperty("booking").GetProperty("plannedCost").GetProperty("id").GetGuid());
+        Assert.Equal(150, linked.GetProperty("amount").GetDecimal());
+        Assert.Equal(selectedPlanId, (await ReadJson(await client.PostAsJsonAsync(linkPath, request)))
+            .GetProperty("plannedCostId").GetGuid());
+
+        var plans = (await ReadJson(await client.GetAsync($"{trip}/planned-costs"))).EnumerateArray().ToArray();
+        Assert.Equal(deleteOther ? 1 : 2, plans.Length);
+        var kept = Assert.Single(plans, item => item.GetProperty("id").GetGuid() == selectedPlanId);
+        Assert.Equal(bookingId, kept.GetProperty("bookingId").GetGuid());
+        Assert.Equal(totalSource == BookingExpenseTotalSource.PlannedCost ? 175 : 200, kept.GetProperty("amount").GetDecimal());
+        if (!deleteOther)
+        {
+            var separate = Assert.Single(plans, item => item.GetProperty("id").GetGuid() == otherPlanId);
+            Assert.Equal(JsonValueKind.Null, separate.GetProperty("bookingId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, separate.GetProperty("expenseId").ValueKind);
+            Assert.Equal(linkExpensePlan ? 200 : 175, separate.GetProperty("amount").GetDecimal());
+        }
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData(0)]
     public async Task AddBookingPlanRequiresAPositiveTotal(int? total)
@@ -246,6 +307,146 @@ public sealed class BookingApiTests : IAsyncLifetime
             new CreateBookingPlannedCostRequest("Plan", null, booking.GetProperty("revision").GetGuid()));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty((await ReadJson(await client.GetAsync($"{trip}/planned-costs"))).EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LinkingPairResolvesOccupiedExpenseSlot(bool useIncoming, bool deleteOther)
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "choose-expense@example.com");
+        var trip = await CreateTripAsync(client);
+        var booking = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings",
+            CreateBookingRequest(totalCost: 200, amountPaid: 100)));
+        var bookingPath = $"{trip}/bookings/{booking.GetProperty("id").GetGuid()}";
+        var booked = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/expenses",
+            new CreateBookingExpenseRequest("Deposit", null, 100, null)));
+        booking = booked.GetProperty("booking");
+        var plan = await ReadJson(await client.PostAsJsonAsync($"{trip}/planned-costs",
+            new CreatePlannedCostRequest("Hotel budget", null, 200)));
+        var planId = plan.GetProperty("id").GetGuid();
+        var incoming = await ReadJson(await client.PostAsJsonAsync($"{trip}/expenses",
+            new CreateExpenseRequest("Hotel payment", null, 150, null, planId)));
+        var bookedId = booked.GetProperty("id").GetGuid();
+        var incomingId = incoming.GetProperty("id").GetGuid();
+        var linkedId = useIncoming ? incomingId : bookedId;
+        var choice = SharedExpenseSelection(booking, incoming, BookingExpensePaymentSource.Expense);
+        var linkPath = $"{bookingPath}/expenses/{incomingId}";
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(linkPath, choice)).StatusCode);
+        choice = choice with
+        {
+            Selection = choice.Selection! with
+            {
+                DuplicateExpenses = new DuplicateExpenseSelection(
+                    bookedId, booked.GetProperty("revision").GetGuid(), linkedId, deleteOther)
+            }
+        };
+        var linked = await ReadJson(await client.PostAsJsonAsync(linkPath, choice));
+        Assert.Equal(linkedId, linked.GetProperty("id").GetGuid());
+        Assert.Equal(planId, linked.GetProperty("plannedCostId").GetGuid());
+        Assert.Equal(150, linked.GetProperty("amount").GetDecimal());
+        var expenses = (await ReadJson(await client.GetAsync($"{trip}/expenses"))).EnumerateArray().ToArray();
+        Assert.Equal(deleteOther ? 1 : 2, expenses.Length);
+        if (!deleteOther)
+        {
+            var separate = Assert.Single(expenses, item => item.GetProperty("id").GetGuid() != linkedId);
+            Assert.Equal(JsonValueKind.Null, separate.GetProperty("bookingId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, separate.GetProperty("plannedCostId").ValueKind);
+            Assert.Equal(useIncoming ? 100 : 150, separate.GetProperty("amount").GetDecimal());
+        }
+    }
+
+    [Fact]
+    public async Task LinkingStandalonePlanRequiresAnEmptyPlanSlot()
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "choose-standalone-plan@example.com");
+        var trip = await CreateTripAsync(client);
+        var booking = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings",
+            CreateBookingRequest(totalCost: 200, amountPaid: 100)));
+        var bookingPath = $"{trip}/bookings/{booking.GetProperty("id").GetGuid()}";
+        booking = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/planned-costs",
+            new CreateBookingPlannedCostRequest("Current plan", null, booking.GetProperty("revision").GetGuid())));
+        var oldPlanId = booking.GetProperty("plannedCost").GetProperty("id").GetGuid();
+        var expense = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/expenses",
+            new CreateBookingExpenseRequest("Deposit", null, 100, null)));
+        booking = expense.GetProperty("booking");
+        var plan = await ReadJson(await client.PostAsJsonAsync($"{trip}/planned-costs",
+            new CreatePlannedCostRequest("Replacement plan", null, 175)));
+        var planId = plan.GetProperty("id").GetGuid();
+        var request = new LinkBookingPlannedCostRequest(
+            booking.GetProperty("revision").GetGuid(), plan.GetProperty("revision").GetGuid(),
+            BookingExpenseTotalSource.PlannedCost);
+
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await client.PostAsJsonAsync($"{bookingPath}/planned-costs/{planId}", request)).StatusCode);
+        var unchanged = await ReadJson(await client.GetAsync(bookingPath));
+        Assert.Equal(oldPlanId, unchanged.GetProperty("plannedCost").GetProperty("id").GetGuid());
+        Assert.Equal(200, unchanged.GetProperty("totalCost").GetDecimal());
+        var deposit = Assert.Single((await ReadJson(await client.GetAsync($"{trip}/expenses"))).EnumerateArray());
+        Assert.Equal(100, deposit.GetProperty("amount").GetDecimal());
+        Assert.Equal(oldPlanId, deposit.GetProperty("plannedCostId").GetGuid());
+        var separate = Assert.Single((await ReadJson(await client.GetAsync($"{trip}/planned-costs"))).EnumerateArray(),
+            item => item.GetProperty("id").GetGuid() == planId);
+        Assert.Equal(175, separate.GetProperty("amount").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, separate.GetProperty("bookingId").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("plan", true, true)]
+    [InlineData("expense", true, true)]
+    [InlineData("plan", true, false)]
+    [InlineData("expense", false, true)]
+    public async Task UnlinkingTheNamedBookingRetainsItsValuesAndTheRemainingFinancialLinks(
+        string from, bool hasPlan, bool hasExpense)
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "detach-booking@example.com");
+        var trip = await CreateTripAsync(client);
+        var booking = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings",
+            CreateBookingRequest(totalCost: 200, amountPaid: 150)));
+        var bookingPath = $"{trip}/bookings/{booking.GetProperty("id").GetGuid()}";
+        Guid? planId = null;
+        Guid? expenseId = null;
+        if (hasPlan)
+        {
+            booking = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/planned-costs",
+                new CreateBookingPlannedCostRequest("Plan", null, booking.GetProperty("revision").GetGuid())));
+            planId = booking.GetProperty("plannedCost").GetProperty("id").GetGuid();
+        }
+        if (hasExpense)
+        {
+            var expense = await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/expenses",
+                new CreateBookingExpenseRequest("Payment", null, 150, null)));
+            expenseId = expense.GetProperty("id").GetGuid();
+        }
+        var pairPath = from == "plan"
+            ? $"planned-costs/{planId}"
+            : $"expenses/{expenseId}";
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{bookingPath}/{pairPath}?detachBooking=true")).StatusCode);
+        booking = await ReadJson(await client.GetAsync(bookingPath));
+        Assert.Equal(200, booking.GetProperty("totalCost").GetDecimal());
+        Assert.Equal(150, booking.GetProperty("amountPaid").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, booking.GetProperty("plannedCost").ValueKind);
+        Assert.Equal(JsonValueKind.Null, booking.GetProperty("expenseId").ValueKind);
+        if (hasPlan)
+        {
+            var plan = Assert.Single((await ReadJson(await client.GetAsync($"{trip}/planned-costs"))).EnumerateArray());
+            Assert.Equal(200, plan.GetProperty("amount").GetDecimal());
+            Assert.Null(plan.GetProperty("bookingId").GetString());
+            Assert.Equal(expenseId?.ToString(), plan.GetProperty("expenseId").GetString());
+        }
+        if (hasExpense)
+        {
+            var expense = Assert.Single((await ReadJson(await client.GetAsync($"{trip}/expenses"))).EnumerateArray());
+            Assert.Equal(150, expense.GetProperty("amount").GetDecimal());
+            Assert.Null(expense.GetProperty("bookingId").GetString());
+            Assert.Equal(planId?.ToString(), expense.GetProperty("plannedCostId").GetString());
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"{bookingPath}/{pairPath}?detachBooking=true")).StatusCode);
     }
 
     [Theory]
@@ -1109,10 +1310,23 @@ public sealed class BookingApiTests : IAsyncLifetime
         var updated = await ReadJson(await client.PutAsJsonAsync($"{trip}/planned-costs/{planId}",
             planRequest with { Amount = 120 }));
         Assert.Equal(120, updated.GetProperty("amount").GetDecimal());
-        var review = Assert.Single(await GetReviews(client, trip));
-        var change = review.GetProperty("changes")[0];
-        Assert.Equal(100, change.GetProperty("before").GetDecimal());
-        Assert.Equal(120, change.GetProperty("after").GetDecimal());
+        Assert.Empty(await GetReviews(client, trip));
+
+        // An old review may still be stored or open in another tab.
+        LinkedRecordReview oldReview;
+        await using (var oldScope = factory.Services.CreateAsyncScope())
+        {
+            var oldDatabase = oldScope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
+            var oldPlan = await oldDatabase.PlannedCosts.SingleAsync(item => item.Id == planId);
+            var oldExpense = await oldDatabase.Expenses.SingleAsync(item => item.Id == expenseId);
+            await LinkedRecordReviews.InitialiseExpenseLinkAsync(oldDatabase, oldPlan, oldExpense);
+            await oldDatabase.SaveChangesAsync();
+            oldReview = await oldDatabase.LinkedRecordReviews.SingleAsync(item => item.SourceId == planId);
+        }
+        Assert.Empty(await GetReviews(client, trip));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(
+            $"{trip}/linked-record-reviews/{oldReview.Id}",
+            new { oldReview.Revision, Action = "apply" })).StatusCode);
 
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
@@ -1243,7 +1457,7 @@ public sealed class BookingApiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FinancialReviewsUpdateOnlyAmountsAndDoNotBounceBack()
+    public async Task LegacyBookingPaymentReviewsKeepThePlannedAmountIndependent()
     {
         using var client = CreateClient();
         await RegisterAsync(client, "Roxi", "reviews@example.com");
@@ -1262,23 +1476,19 @@ public sealed class BookingApiTests : IAsyncLifetime
             new CreateExpenseRequest("Deposit", ExpenseCategory.TravelToFrom, 170, new DateOnly(2027, 3, 1), plan.GetProperty("id").GetGuid()));
         Assert.Equal(170, (await ReadJson(editResponse)).GetProperty("amount").GetDecimal());
         var reviews = await GetReviews(client, trip);
-        Assert.Equal(2, reviews.Length);
-        Assert.All(reviews, review => Assert.Equal("Amount", review.GetProperty("changes")[0].GetProperty("field").GetString()));
-        var bookingReview = reviews.Single(review => review.GetProperty("targetKind").GetString() == "Booking");
+        var bookingReview = Assert.Single(reviews);
+        Assert.Equal("Booking", bookingReview.GetProperty("targetKind").GetString());
+        Assert.Equal("Amount", bookingReview.GetProperty("changes")[0].GetProperty("field").GetString());
         Assert.Equal(HttpStatusCode.NoContent, (await Resolve(client, trip, bookingReview, "apply")).StatusCode);
         var updatedBooking = await ReadJson(await client.GetAsync($"{trip}/bookings/{bookingId}"));
         Assert.Equal(170, updatedBooking.GetProperty("amountPaid").GetDecimal());
         Assert.Equal(200, updatedBooking.GetProperty("totalCost").GetDecimal());
         Assert.Equal("Flight", updatedBooking.GetProperty("name").GetString());
-        Assert.Single(await GetReviews(client, trip));
-        var planReview = (await GetReviews(client, trip)).Single();
-        Assert.Equal(150, planReview.GetProperty("changes")[0].GetProperty("targetValue").GetDecimal());
-        Assert.Equal(HttpStatusCode.NoContent, (await Resolve(client, trip, planReview, "apply")).StatusCode);
         Assert.Empty(await GetReviews(client, trip));
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
         var savedPlan = await database.PlannedCosts.AsNoTracking().SingleAsync(item => item.Id == plan.GetProperty("id").GetGuid());
-        Assert.Equal(170, savedPlan.Amount);
+        Assert.Equal(150, savedPlan.Amount);
         Assert.Equal("Flight budget", savedPlan.Name);
 
         await client.PutAsJsonAsync($"{trip}/bookings/{bookingId}", CreateBookingRequest(name: "Flight", totalCost: 200, amountPaid: 180));

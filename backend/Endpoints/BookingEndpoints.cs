@@ -472,7 +472,7 @@ public static class BookingEndpoints
 
             booking.TotalCost = total;
             await LinkedRecordReviews.TrackAsync(database, booking);
-            var previousCore = plan.ItemCore;
+            var originalCore = plan.ItemCore;
             plan.ItemCore = booking.ItemCore;
             plan.ItemCost = booking.ItemCost;
             if (booking.Expense is { SharesBookingPayment: true } expense)
@@ -480,7 +480,7 @@ public static class BookingEndpoints
                 expense.PlannedCost = plan;
             }
             database.ChangeTracker.DetectChanges();
-            database.ItemCores.Remove(previousCore);
+            database.ItemCores.Remove(originalCore);
 
             try
             {
@@ -614,11 +614,6 @@ public static class BookingEndpoints
                 return eligibilityError;
             }
 
-            if (booking.Expense is not null && booking.Expense.Id != expense.Id)
-            {
-                return Results.Conflict("This booking already has a linked expense.");
-            }
-
             if (expense.BookingId is not null && expense.BookingId != booking.Id)
             {
                 return Results.Conflict("This expense is already linked to another booking.");
@@ -637,17 +632,22 @@ public static class BookingEndpoints
             {
                 return Results.Conflict("This booking already has a linked expense.");
             }
+            catch (DbUpdateException exception) when (BudgetRelationshipConstraintErrors.IsBookingPlannedCostViolation(exception))
+            {
+                return Results.Conflict("The booking's planned cost changed. Refresh before linking.");
+            }
             catch (Exception exception) when (BudgetRelationshipConstraintErrors.IsFinancialItemWriteConflict(exception))
             {
                 return Results.Conflict("The booking changed while linking the expense. Refresh and try again.");
             }
-            return Results.Ok(ToExpenseResponse(expense, booking));
+            return Results.Ok(ToExpenseResponse(booking.Expense!, booking));
         }).WithName("LinkBookingExpense");
 
         routes.MapDelete("/bookings/{id:guid}/expenses/{expenseId:guid}", async (
             Guid tripId,
             Guid id,
             Guid expenseId,
+            bool? detachBooking,
             TravelAssistantDbContext database) =>
         {
             await using var transaction = database.Database.IsRelational()
@@ -657,7 +657,13 @@ public static class BookingEndpoints
                 item.Id == expenseId && item.TripId == tripId && item.BookingId == id);
             if (expense is null) return Results.NotFound();
 
-            if (expense.SharesBookingPayment)
+            if (detachBooking == true)
+            {
+                var booking = await FindBooking(tripId, id, database);
+                if (booking is null) return Results.NotFound();
+                await FinancialUnlink.DetachBookingAsync(database, booking);
+            }
+            else if (expense.SharesBookingPayment)
             {
                 await FinancialUnlink.DetachExpenseAsync(database, expense, keepBookingCostAndPayment: true);
             }
@@ -673,21 +679,28 @@ public static class BookingEndpoints
             Guid tripId,
             Guid id,
             Guid planId,
+            bool? detachBooking,
             TravelAssistantDbContext database) =>
         {
             await using var transaction = database.Database.IsRelational()
                 ? await database.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable)
                 : null;
-            var plan = await database.PlannedCosts.SingleOrDefaultAsync(item => item.TripId == tripId && item.Id == planId);
-            if (plan is null || !await database.Bookings.AnyAsync(booking =>
-                booking.Id == id && booking.TripId == tripId && booking.ItemCoreId == plan.ItemCoreId))
+            var booking = await FindBooking(tripId, id, database);
+            if (booking?.ItemCost.PlannedCost is not PlannedCost plan || plan.Id != planId)
             {
                 return Results.NotFound();
             }
 
-            var expense = await database.Expenses.SingleOrDefaultAsync(item =>
-                item.TripId == tripId && item.PlannedCostId == plan.Id);
-            await FinancialUnlink.DetachPlanAsync(database, plan, expense, keepBookingCost: true);
+            if (detachBooking == true)
+            {
+                await FinancialUnlink.DetachBookingAsync(database, booking);
+            }
+            else
+            {
+                var expense = await database.Expenses.SingleOrDefaultAsync(item =>
+                    item.TripId == tripId && item.PlannedCostId == plan.Id);
+                await FinancialUnlink.DetachPlanAsync(database, plan, expense, keepBookingCost: true);
+            }
             return await FinancialUnlink.SaveAsync(database, transaction);
         }).WithName("UnlinkBookingPlannedCost");
 
@@ -782,6 +795,33 @@ public static class BookingEndpoints
             return "Refresh the booking and expense before confirming which payment to keep.";
         }
 
+        var bookedExpense = booking.Expense;
+        var hasExpenseConflict = bookedExpense is not null && bookedExpense.Id != expense.Id;
+        var expenseChoice = selection.DuplicateExpenses;
+        var linkedExpense = expense;
+        if (hasExpenseConflict && bookedExpense is not null)
+        {
+            if (expense.PlannedCost is null || booking.ItemCost.PlannedCost is not null)
+            {
+                return "This booking already has a linked expense.";
+            }
+            if (!bookedExpense.SharesBookingPayment)
+            {
+                return "Unlink the older expense before choosing a different expense.";
+            }
+            if (expenseChoice is null || expenseChoice.BookingExpenseId != bookedExpense.Id
+                || expenseChoice.BookingExpenseRevision != bookedExpense.ItemCore.Revision
+                || (expenseChoice.LinkedExpenseId != bookedExpense.Id && expenseChoice.LinkedExpenseId != expense.Id))
+            {
+                return "Choose which expense to link and what to do with the other.";
+            }
+            if (expenseChoice.LinkedExpenseId == bookedExpense.Id) linkedExpense = bookedExpense;
+        }
+        else if (expenseChoice is not null)
+        {
+            return "The booking's expense changed. Refresh before linking.";
+        }
+
         var payment = selection.PaymentSource switch
         {
             BookingExpensePaymentSource.Booking => bookingPayment,
@@ -814,31 +854,91 @@ public static class BookingEndpoints
         var error = BookingValidation.ValidatePayment(total, selected.Paid, selected.Refunded, booking.Status);
         if (error is not null) return error;
 
-        var bookingPlan = await database.PlannedCosts.SingleOrDefaultAsync(item => item.ItemCoreId == booking.ItemCoreId);
+        var bookingPlan = booking.ItemCost.PlannedCost;
+        var linkedPlan = sourcePlan ?? bookingPlan;
+        var previousCore = expense.ItemCore;
+        var retainSourcePlan = false;
         if (sourcePlan is not null && bookingPlan is not null)
         {
-            return "The booking and expense each have a planned cost. Keep the entries separate for now.";
+            var choice = selection.DuplicatePlans;
+            if (choice is null || choice.BookingPlanId != bookingPlan.Id || choice.ExpensePlanId != sourcePlan.Id
+                || (choice.LinkedPlanId != bookingPlan.Id && choice.LinkedPlanId != sourcePlan.Id))
+            {
+                return "Choose which planned cost to link and what to do with the other.";
+            }
+
+            linkedPlan = choice.LinkedPlanId == bookingPlan.Id ? bookingPlan : sourcePlan;
+            var otherPlan = linkedPlan == bookingPlan ? sourcePlan : bookingPlan;
+            if (choice.DeleteOtherPlan)
+            {
+                await LinkedRecordReviews.ClearRecordAsync(database, booking.TripId, otherPlan.Id);
+                database.PlannedCosts.Remove(otherPlan);
+            }
+            else if (otherPlan == bookingPlan)
+            {
+                await FinancialUnlink.DetachPlanAsync(database, otherPlan, null, keepBookingCost: true);
+            }
+            else
+            {
+                retainSourcePlan = true;
+                previousCore.Revision = Guid.NewGuid();
+                await LinkedRecordReviews.ClearPairAsync(database, sourcePlan.Id, expense.Id);
+            }
+        }
+        else if (selection.DuplicatePlans is not null)
+        {
+            return "The planned costs changed. Refresh before linking.";
+        }
+
+        var retainSourceExpense = false;
+        if (hasExpenseConflict && expenseChoice is not null)
+        {
+            var otherExpense = linkedExpense == expense ? bookedExpense! : expense;
+            if (expenseChoice.DeleteOtherExpense)
+            {
+                await LinkedRecordReviews.ClearRecordAsync(database, booking.TripId, otherExpense.Id);
+                database.Expenses.Remove(otherExpense);
+            }
+            else if (otherExpense == bookedExpense)
+            {
+                await FinancialUnlink.DetachExpenseAsync(database, otherExpense, keepBookingCostAndPayment: true);
+            }
+            else
+            {
+                retainSourceExpense = true;
+                previousCore.Revision = Guid.NewGuid();
+                otherExpense.PlannedCost = retainSourcePlan ? sourcePlan : null;
+            }
         }
 
         booking.TotalCost = total;
         booking.AmountPaid = selected.Paid;
         booking.AmountRefunded = selected.Refunded;
-        await LinkedRecordReviews.TrackAsync(database, booking, expense.Id);
+        await LinkedRecordReviews.TrackAsync(database, booking, linkedExpense.Id);
 
-        var previousCore = expense.ItemCore;
-        expense.Booking = booking;
-        expense.ItemCore = booking.ItemCore;
-        expense.PaymentTotals = booking.PaymentTotals;
-        expense.PlannedCost = sourcePlan ?? bookingPlan;
-        expense.HasPendingDeletedBookingNotice = false;
-        if (sourcePlan is not null)
+        var previousPayment = expense.PaymentTotals;
+        var previousCost = sourcePlan?.ItemCost;
+        linkedExpense.Booking = booking;
+        linkedExpense.ItemCore = booking.ItemCore;
+        linkedExpense.PaymentTotals = booking.PaymentTotals;
+        linkedExpense.PlannedCost = linkedPlan;
+        linkedExpense.HasPendingDeletedBookingNotice = false;
+        if (sourcePlan is not null && linkedPlan == sourcePlan)
         {
             sourcePlan.ItemCore = booking.ItemCore;
             sourcePlan.ItemCost = booking.ItemCost;
             await LinkedRecordReviews.ClearPairAsync(database, sourcePlan.Id, expense.Id);
         }
         database.ChangeTracker.DetectChanges();
-        database.ItemCores.Remove(previousCore);
+        if (retainSourcePlan || retainSourceExpense)
+        {
+            if (!retainSourceExpense) database.ItemPaymentTotals.Remove(previousPayment);
+            if (!retainSourcePlan && previousCost is not null) database.ItemCosts.Remove(previousCost);
+        }
+        else
+        {
+            database.ItemCores.Remove(previousCore);
+        }
         return null;
     }
 
