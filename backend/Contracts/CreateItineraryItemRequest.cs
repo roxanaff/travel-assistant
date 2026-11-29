@@ -18,5 +18,6 @@ public record CreateItineraryItemRequest(
     string? ExternalLink,
     ItineraryPriority Priority,
     string? Note,
-    bool BookingRequired = false
+    bool BookingRequired = false,
+    Guid? ExpectedRevision = null
 );

@@ -17,6 +17,8 @@ export type ItineraryItem = {
     note: string | null;
     bookingRequired: boolean;
     bookingId: string | null;
+    sharesBookingSchedule?: boolean;
+    revision?: string;
     bookingRole: "General" | "Outbound" | "Return" | null;
     bookingName: string | null;
     bookingStatus: "Requested" | "Confirmed" | "Cancelled" | null;

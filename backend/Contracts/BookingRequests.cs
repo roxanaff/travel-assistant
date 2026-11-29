@@ -27,7 +27,8 @@ public record SaveBookingRequest(
     string? Note,
     decimal? TotalCost,
     decimal AmountPaid,
-    decimal? AmountRefunded
+    decimal? AmountRefunded,
+    Guid? ExpectedRevision = null
 );
 
-public record LinkBookingActivityRequest(BookingActivityRole Role);
+public record LinkBookingActivityRequest(BookingActivityRole Role, bool ShareSchedule = false);

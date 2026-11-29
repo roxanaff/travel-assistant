@@ -95,12 +95,6 @@ public static class ItineraryEndpoints
                 return Results.NotFound();
             }
 
-            var validationError = ItineraryItemValidation.Validate(request, trip);
-            if (validationError is not null)
-            {
-                return Results.BadRequest(validationError);
-            }
-
             var itineraryItem = await database.ItineraryItems
                 .Include(item => item.Booking)
                 .SingleOrDefaultAsync(item => item.Id == id && item.TripId == tripId);
@@ -108,10 +102,20 @@ public static class ItineraryEndpoints
             {
                 return Results.NotFound();
             }
+            var booking = itineraryItem.Booking;
+            var sharesSchedule = booking is not null && SharedEventSchedule.IsShared(booking, itineraryItem);
+            if ((sharesSchedule || request.ExpectedRevision.HasValue)
+                && request.ExpectedRevision != itineraryItem.ItemCore.Revision)
+            {
+                return Results.Conflict("The activity or related booking changed. Refresh before saving.");
+            }
+            var validationError = ItineraryItemValidation.Validate(request, trip, allowOutsideTrip: sharesSchedule);
+            if (validationError is not null) return Results.BadRequest(validationError);
 
             if (itineraryItem.BookingId is not null)
             {
                 var changedFields = GetChangedFields(itineraryItem, request);
+                if (sharesSchedule) changedFields.RemoveAll(field => field != "cost");
                 if (changedFields.Count > 0)
                 {
                     itineraryItem.HasPendingBookingUpdateReview = true;
@@ -122,18 +126,27 @@ public static class ItineraryEndpoints
             }
 
             itineraryItem.Name = request.Name.Trim();
-            itineraryItem.Date = request.Date;
-            itineraryItem.StartTime = request.StartTime;
-            itineraryItem.DurationMinutes = request.DurationMinutes;
+            if (sharesSchedule && booking is not null)
+            {
+                var scheduleError = SharedEventSchedule.ApplyActivityEdit(booking, request);
+                if (scheduleError is not null) return Results.BadRequest(scheduleError);
+                await LinkedRecordReviews.TrackAsync(database, booking, itineraryItem.Id);
+            }
+            else
+            {
+                itineraryItem.Date = request.Date;
+                itineraryItem.StartTime = request.StartTime;
+                itineraryItem.DurationMinutes = request.DurationMinutes;
+                itineraryItem.Location = NormalizeOptionalText(request.Location);
+            }
             itineraryItem.OpeningTime = request.OpeningTime;
             itineraryItem.ClosingTime = request.ClosingTime;
             itineraryItem.Category = request.Category;
             itineraryItem.Cost = request.Cost;
-            itineraryItem.Location = NormalizeOptionalText(request.Location);
             itineraryItem.ExternalLink = NormalizeOptionalText(request.ExternalLink);
             itineraryItem.Priority = request.Priority;
             itineraryItem.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
-            itineraryItem.BookingRequired = request.BookingRequired;
+            itineraryItem.BookingRequired = sharesSchedule || request.BookingRequired;
 
             await LinkedRecordReviews.TrackAsync(database, itineraryItem);
             try
@@ -165,7 +178,19 @@ public static class ItineraryEndpoints
             }
 
             database.ItineraryItems.Remove(itineraryItem);
-            database.ItemCores.Remove(itineraryItem.ItemCore);
+            var coreId = itineraryItem.ItemCoreId;
+            var keepsSchedule = await database.Bookings.AnyAsync(item => item.PrimaryScheduleId == itineraryItem.ScheduleId);
+            if (keepsSchedule
+                || await database.PlannedCosts.AnyAsync(item => item.ItemCoreId == coreId)
+                || await database.Expenses.AnyAsync(item => item.ItemCoreId == coreId))
+            {
+                itineraryItem.ItemCore.Revision = Guid.NewGuid();
+                if (!keepsSchedule) database.ItemSchedules.Remove(itineraryItem.Schedule);
+            }
+            else
+            {
+                database.ItemCores.Remove(itineraryItem.ItemCore);
+            }
             await LinkedRecordReviews.ClearRecordAsync(database, tripId, id);
             try
             {
@@ -247,6 +272,8 @@ public static class ItineraryEndpoints
         item.BookingRole,
         BookingName = item.Booking?.Name,
         BookingStatus = item.Booking?.Status,
+        SharesBookingSchedule = item.Booking is Booking booking && SharedEventSchedule.IsShared(booking, item),
+        item.ItemCore.Revision,
         item.HasPendingDeletedBookingNotice,
         item.HasPendingBookingUpdateReview,
         item.HasPendingActivityUpdateReview,

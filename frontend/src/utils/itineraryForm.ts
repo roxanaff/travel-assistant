@@ -19,11 +19,13 @@ export function getDurationInMinutes(item: ItineraryItemForm) {
 export function itineraryFormToRequest(
     item: ItineraryItemForm,
     trip: Trip,
+    sharesBookingSchedule = false,
 ): ItineraryItemRequest {
+    const canSchedule = sharesBookingSchedule || Boolean(trip.startDate && trip.endDate);
     return {
         name: item.name.trim(),
-        date: trip.startDate && trip.endDate ? item.date || null : null,
-        startTime: trip.startDate && trip.endDate && item.date ? item.startTime || null : null,
+        date: canSchedule ? item.date || null : null,
+        startTime: canSchedule && item.date ? item.startTime || null : null,
         durationMinutes: getDurationInMinutes(item),
         openingTime: item.openingTime || null,
         closingTime: item.closingTime || null,
@@ -41,6 +43,7 @@ export function itineraryFormToRequest(
 export function validateItineraryForm(
     item: ItineraryItemForm,
     trip: Trip,
+    sharesBookingSchedule = false,
 ): ItineraryFormErrors {
     const errors: ItineraryFormErrors = {};
 
@@ -52,8 +55,10 @@ export function validateItineraryForm(
     if (item.startTime && !item.date) {
         errors.startTime = "Choose a date before setting a start time.";
     }
-    if (
-        item.date
+    if (sharesBookingSchedule && !item.date) {
+        errors.date = "Choose a date for the linked activity.";
+    } else if (
+        !sharesBookingSchedule && item.date
         && trip.startDate
         && trip.endDate
         && (item.date < trip.startDate || item.date > trip.endDate)
@@ -91,11 +96,13 @@ const durationBetween = (
     startTime: string | null,
     endDate: string | null,
     endTime: string | null,
+    usesWallClock = false,
 ) => {
     if (!startDate || !startTime || !endDate || !endTime) return "";
 
-    const start = new Date(`${startDate}T${startTime}`);
-    const end = new Date(`${endDate}T${endTime}`);
+    const suffix = usesWallClock ? "Z" : "";
+    const start = new Date(`${startDate}T${startTime}${suffix}`);
+    const end = new Date(`${endDate}T${endTime}${suffix}`);
     const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
     if (minutes <= 0 || minutes >= 24 * 60) return "";
 
@@ -115,7 +122,9 @@ export function createActivityFormFromBooking(
     const startTime = isReturn ? booking.returnStartTime : booking.startTime;
     const endDate = isReturn ? booking.returnEndDate : booking.endDate;
     const endTime = isReturn ? booking.returnEndTime : booking.endTime;
-    const location = isReturn
+    const isSingleEvent = role === "General"
+        && ["MuseumAttraction", "TourActivity", "ConcertEvent", "Restaurant"].some((category) => category === booking.category);
+    const location = isSingleEvent ? booking.location : isReturn
         ? booking.returnStartLocation
         : booking.startLocation ?? booking.location;
     const isWithinTrip = Boolean(
@@ -135,7 +144,7 @@ export function createActivityFormFromBooking(
         name: booking.name,
         date: isWithinTrip ? date ?? "" : "",
         startTime: isWithinTrip ? startTime?.slice(0, 5) ?? "" : "",
-        duration: durationBetween(date, startTime, endDate, endTime),
+        duration: durationBetween(date, startTime, endDate ?? (isSingleEvent ? date : null), endTime, isSingleEvent),
         openingTime: "",
         closingTime: "",
         category: categoryForBooking(booking),

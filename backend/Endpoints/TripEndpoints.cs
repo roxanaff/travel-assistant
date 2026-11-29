@@ -151,7 +151,8 @@ public static class TripEndpoints
         TravelAssistantDbContext database)
     {
         var scheduledItems = await database.ItineraryItems
-            .Where(item => item.TripId == trip.Id && item.Schedule.StartDate != null)
+            .Where(item => item.TripId == trip.Id && item.Schedule.StartDate != null
+                && (item.Booking == null || item.Booking.PrimaryScheduleId != item.ScheduleId))
             .ToListAsync();
 
         if (scheduledItems.Count == 0)

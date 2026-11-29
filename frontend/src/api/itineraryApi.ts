@@ -18,6 +18,7 @@ export type ItineraryItemRequest = {
     priority: string;
     note: string | null;
     bookingRequired: boolean;
+    expectedRevision?: string;
 };
 
 const itineraryUrl = (tripId: string) =>

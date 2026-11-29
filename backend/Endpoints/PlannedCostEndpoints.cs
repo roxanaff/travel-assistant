@@ -128,7 +128,7 @@ public static class PlannedCostEndpoints
             database.PlannedCosts.Remove(plannedCost);
             var hasBooking = await database.Bookings.AnyAsync(item => item.ItemCoreId == plannedCost.ItemCoreId);
             var hasExpense = await database.Expenses.AnyAsync(item => item.ItemCoreId == plannedCost.ItemCoreId);
-            if (hasBooking || hasExpense)
+            if (hasBooking || hasExpense || await database.ItineraryItems.AnyAsync(item => item.ItemCoreId == plannedCost.ItemCoreId))
             {
                 plannedCost.ItemCore.Revision = Guid.NewGuid();
                 if (!hasBooking) database.ItemCosts.Remove(plannedCost.ItemCost);

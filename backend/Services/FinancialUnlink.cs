@@ -12,6 +12,7 @@ public static class FinancialUnlink
         var expense = booking.Expense;
         var retainPayments = expense?.SharesBookingPayment == true;
         var retainCost = booking.ItemCost.PlannedCost is not null;
+        var sharedActivity = booking.Activities.SingleOrDefault(activity => SharedEventSchedule.IsShared(booking, activity));
         var originalCore = booking.ItemCore;
         originalCore.Revision = Guid.NewGuid();
 
@@ -23,7 +24,7 @@ public static class FinancialUnlink
             }
             await ClearBookingLinkAsync(database, expense);
         }
-        if (!retainCost && !retainPayments) return;
+        if (!retainCost && !retainPayments && sharedActivity is null) return;
 
         var originalCost = booking.ItemCost;
         var originalPayment = booking.PaymentTotals;
@@ -42,7 +43,21 @@ public static class FinancialUnlink
             Refunded = originalPayment.Refunded
         };
         database.ChangeTracker.DetectChanges();
-        database.ItemSchedules.Remove(originalSchedule);
+        if (sharedActivity is null)
+        {
+            database.ItemSchedules.Remove(originalSchedule);
+        }
+        else
+        {
+            sharedActivity.BookingId = null;
+            sharedActivity.BookingRole = null;
+            sharedActivity.HasPendingBookingUpdateReview = false;
+            sharedActivity.HasPendingActivityUpdateReview = false;
+            sharedActivity.PendingBookingChangeFields = null;
+            sharedActivity.PendingActivityChangeFields = null;
+            SharedEventSchedule.RetainActivityDuration(originalSchedule);
+            await LinkedRecordReviews.ClearPairAsync(database, booking.Id, sharedActivity.Id);
+        }
         if (!retainCost) database.ItemCosts.Remove(originalCost);
         if (!retainPayments) database.ItemPaymentTotals.Remove(originalPayment);
     }

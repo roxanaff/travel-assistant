@@ -398,6 +398,31 @@ with a linked activity, a historical zero duration and an undated activity.
 The EF snapshot has no pending model changes. Independent review found no
 remaining actionable issues.
 
+### Shared schedule for a matching single-event link
+
+New links requested by the app can share the primary schedule for Museum/Attraction,
+Tour/Activity, Concert/Event, and Restaurant bookings. Use the General role and
+require matching dates, times, duration and venue before moving the activity onto
+the booking's schedule and core. Keep existing and mismatched links on the review
+path until the value-selection workflow is ready. Costs remain on their current
+paths in this slice.
+
+Edits through either form operate on the same schedule. A changed activity duration
+updates the booking end when the date and time are known. Setting a date is required
+for a shared activity. Trip-range changes do not move shared schedules, and the
+itinerary still shows dates outside the trip. Suppress reviews for shared fields and
+retain cost reviews. Protect schedule mutations with the existing core revision.
+
+Explicit unlink copies the activity schedule into its own core. Deleting either
+entry retains the schedule for the remaining entry. Detaching the booking from a
+financial link leaves a shared activity's schedule on the former core. No migration
+is needed because both parts already have same-core schedule references.
+
+All 154 backend tests passed. Four focused API cases verified edits in both directions, rejection of missing or
+stale revisions, and schedule retention after unlinking, deleting either entry,
+or detaching the booking from a planned cost. All 116 frontend tests and the
+production build passed. Independent review found no remaining actionable issues.
+
 The first storage chunk adds the four shared tables through `AddSharedItemStorage`. Foreign keys
 connect the tables to the trip through `ItemCore`. Primary keys enforce one cost and one payment
 total per core. Fixed schedule slots are unique, and multiple independent visits are supported.

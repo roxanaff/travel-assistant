@@ -20,6 +20,9 @@ public static class LinkedRecordReviews
     public sealed record Edge(object Source, object Target, ItineraryItem? Activity = null)
     {
         public bool IsFinancial => Source is Expense or PlannedCost || Target is Expense or PlannedCost;
+        public bool SharesSchedule => Activity is not null
+            && (Source as Booking ?? Target as Booking) is Booking booking
+            && SharedEventSchedule.IsShared(booking, Activity);
     }
 
     public static async Task TrackAsync(
@@ -70,6 +73,7 @@ public static class LinkedRecordReviews
             var mismatch = await RefreshMismatchReviews(database, edge, oldValues, newValues);
             if (mismatch.ForwardHandled) continue;
             var changes = oldValues
+                .Where(pair => !edge.SharesSchedule || pair.Key == "Cost")
                 .Where(pair => source is Booking
                     ? pair.Key != "Duration"
                     : pair.Key is not "EndDate" and not "EndTime")
@@ -121,6 +125,7 @@ public static class LinkedRecordReviews
             var source = Project(edge.Source, edge);
             var target = Project(edge.Target, edge);
             var changes = ActivityFields
+                .Where(field => !edge.SharesSchedule || field == "Cost")
                 .Where(field => !Equal(source[field], target[field]))
                 .Select(field => new LinkedFieldChange(field, target[field], source[field]))
                 .ToList();
@@ -147,6 +152,7 @@ public static class LinkedRecordReviews
             .ToListAsync();
         var targetValues = Project(edge.Target, edge);
         var changedFields = newValues.Keys
+            .Where(field => !edge.SharesSchedule || field == "Cost")
             .Where(field => edge.IsFinancial || field is not "EndDate" and not "EndTime"
                 || (edge.Source is Booking && newValues["Duration"].ValueKind == JsonValueKind.Null))
             .Where(field => !Equal(oldValues[field], newValues[field]))
@@ -521,7 +527,8 @@ public static class LinkedRecordReviews
             var error = ItineraryItemValidation.Validate(new CreateItineraryItemRequest(
                 activity.Name, activity.Date, activity.StartTime, activity.DurationMinutes,
                 activity.OpeningTime, activity.ClosingTime, activity.Category, activity.Cost,
-                activity.Location, activity.ExternalLink, activity.Priority, activity.Note, activity.BookingRequired), trip);
+                activity.Location, activity.ExternalLink, activity.Priority, activity.Note, activity.BookingRequired),
+                trip, allowOutsideTrip: edge.SharesSchedule);
             if (error is not null) return error + " Edit the activity manually or keep it as is.";
         }
         else if (edge.Target is Expense expense)

@@ -108,6 +108,13 @@ public static class BookingEndpoints
                 return Results.NotFound();
             }
 
+            var hasSharedSchedule = booking.Activities.Any(activity => SharedEventSchedule.IsShared(booking, activity));
+            if ((hasSharedSchedule || request.ExpectedRevision.HasValue)
+                && request.ExpectedRevision != booking.ItemCore.Revision)
+            {
+                return Results.Conflict("The booking or related activity changed. Refresh before saving.");
+            }
+
             if ((request.TotalCost is null || request.TotalCost == 0) && booking.Expense is not null)
             {
                 return Results.Conflict("Unlink or delete the related expense before clearing this booking's cost.");
@@ -123,12 +130,20 @@ public static class BookingEndpoints
                 return Results.Conflict("Unlink or delete the related expense before clearing this booking's payment.");
             }
 
+            if (hasSharedSchedule && !SharedEventSchedule.Supports(request.Category))
+            {
+                return Results.Conflict("Unlink the activity before changing to this booking category.");
+            }
             foreach (var activity in booking.Activities)
             {
                 var changedFields = GetChangedFields(
                     booking,
                     request,
                     activity.BookingRole ?? BookingActivityRole.General);
+                if (SharedEventSchedule.IsShared(booking, activity))
+                {
+                    changedFields.RemoveAll(field => field != "cost");
+                }
                 if (changedFields.Count > 0)
                 {
                     activity.HasPendingActivityUpdateReview = true;
@@ -212,13 +227,15 @@ public static class BookingEndpoints
                 booking.Expense.HasPendingDeletedBookingNotice = true;
             }
 
+            var retainSchedule = booking.Activities.Any(activity => SharedEventSchedule.IsShared(booking, activity));
             var retainPayments = booking.Expense?.SharesBookingPayment == true;
             var retainCost = await database.PlannedCosts.AnyAsync(item => item.ItemCoreId == booking.ItemCoreId);
             database.Bookings.Remove(booking);
-            if (retainPayments || retainCost)
+            if (retainPayments || retainCost || retainSchedule)
             {
                 booking.ItemCore.Revision = Guid.NewGuid();
-                database.ItemSchedules.Remove(booking.PrimarySchedule);
+                if (retainSchedule) SharedEventSchedule.RetainActivityDuration(booking.PrimarySchedule);
+                else database.ItemSchedules.Remove(booking.PrimarySchedule);
                 if (!retainCost) database.ItemCosts.Remove(booking.ItemCost);
                 if (!retainPayments) database.ItemPaymentTotals.Remove(booking.PaymentTotals);
             }
@@ -286,6 +303,15 @@ public static class BookingEndpoints
                 return Results.BadRequest("Add a return journey before linking a return activity.");
             }
 
+            if (SharedEventSchedule.IsShared(booking, activity))
+            {
+                return Results.Ok(new { activity.Id, activity.BookingId, activity.BookingRole, SharesBookingSchedule = true,
+                    BookingRevision = booking.ItemCore.Revision });
+            }
+
+            var shareSchedule = request.ShareSchedule && SharedEventSchedule.CanShare(booking, activity, request.Role)
+                && !await database.PlannedCosts.AnyAsync(plan => plan.ItemCoreId == activity.ItemCoreId)
+                && !await database.Expenses.AnyAsync(expense => expense.ItemCoreId == activity.ItemCoreId);
             activity.BookingId = booking.Id;
             await LinkedRecordReviews.ClearPairAsync(database, booking.Id, activity.Id);
             activity.BookingRole = request.Role;
@@ -295,25 +321,48 @@ public static class BookingEndpoints
             activity.HasPendingActivityUpdateReview = false;
             activity.PendingBookingChangeFields = null;
             activity.PendingActivityChangeFields = null;
+            if (shareSchedule) SharedEventSchedule.Link(database, booking, activity);
             await LinkedRecordReviews.InitialiseActivityLinkAsync(database, booking, activity);
-            await database.SaveChangesAsync();
+            try
+            {
+                await database.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict("The booking or activity changed while linking. Refresh and try again.");
+            }
 
-            return Results.Ok(new { activity.Id, activity.BookingId, activity.BookingRole });
+            return Results.Ok(new { activity.Id, activity.BookingId, activity.BookingRole, SharesBookingSchedule = shareSchedule,
+                BookingRevision = booking.ItemCore.Revision });
         }).WithName("LinkBookingActivity");
 
         routes.MapDelete("/bookings/{id:guid}/activities/{activityId:guid}", async (
             Guid tripId,
             Guid id,
             Guid activityId,
+            bool? detachBooking,
             TravelAssistantDbContext database) =>
         {
-            var activity = await database.ItineraryItems.SingleOrDefaultAsync(item =>
+            var activity = await database.ItineraryItems.Include(item => item.Booking).SingleOrDefaultAsync(item =>
                 item.Id == activityId && item.TripId == tripId && item.BookingId == id);
             if (activity is null)
             {
                 return Results.NotFound();
             }
 
+            if (activity.Booking is Booking booking && SharedEventSchedule.IsShared(booking, activity))
+            {
+                if (detachBooking == true)
+                {
+                    var loadedBooking = await FindBooking(tripId, id, database);
+                    if (loadedBooking is null) return Results.NotFound();
+                    await FinancialUnlink.DetachBookingAsync(database, loadedBooking);
+                }
+                else
+                {
+                    SharedEventSchedule.DetachActivity(database, activity);
+                }
+            }
             activity.BookingId = null;
             await LinkedRecordReviews.ClearPairAsync(database, id, activityId);
             activity.BookingRole = null;
@@ -321,7 +370,14 @@ public static class BookingEndpoints
             activity.HasPendingActivityUpdateReview = false;
             activity.PendingBookingChangeFields = null;
             activity.PendingActivityChangeFields = null;
-            await database.SaveChangesAsync();
+            try
+            {
+                await database.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict("The booking or activity changed while unlinking. Refresh and try again.");
+            }
             return Results.NoContent();
         }).WithName("UnlinkBookingActivity");
 
@@ -453,6 +509,7 @@ public static class BookingEndpoints
             }
             if (plan.Expense is not null
                 || await database.Expenses.AnyAsync(item => item.ItemCoreId == plan.ItemCoreId)
+                || await database.ItineraryItems.AnyAsync(item => item.ItemCoreId == plan.ItemCoreId)
                 || await database.Bookings.AnyAsync(item => item.ItemCoreId == plan.ItemCoreId))
             {
                 return Results.Conflict("Only a standalone planned cost can be linked here.");
@@ -754,6 +811,10 @@ public static class BookingEndpoints
         booking.StartTime = request.StartTime;
         booking.EndDate = request.EndDate;
         booking.EndTime = request.EndTime;
+        if (request.EndDate is not null || request.EndTime is not null)
+        {
+            booking.PrimarySchedule.DurationMinutes = null;
+        }
         booking.Location = NormalizeOptionalText(request.Location);
         booking.StartLocation = NormalizeOptionalText(request.StartLocation);
         booking.EndLocation = NormalizeOptionalText(request.EndLocation);
@@ -805,6 +866,10 @@ public static class BookingEndpoints
             || selection.ExpenseRevision != expense.ItemCore.Revision)
         {
             return "Refresh the booking and expense before confirming which payment to keep.";
+        }
+        if (await database.ItineraryItems.AnyAsync(item => item.ItemCoreId == expense.ItemCoreId))
+        {
+            return "This expense belongs to an activity and cannot be moved to another booking yet.";
         }
 
         var bookedExpense = booking.Expense;
@@ -1062,6 +1127,7 @@ public static class BookingEndpoints
             activity.Name,
             activity.Date,
             activity.StartTime,
+            SharesBookingSchedule = SharedEventSchedule.IsShared(booking, activity),
             Role = activity.BookingRole,
             activity.HasPendingBookingUpdateReview,
             activity.HasPendingActivityUpdateReview,

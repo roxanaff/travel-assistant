@@ -20,6 +20,7 @@ type Props = {
     isSaving: boolean;
     isEditing?: boolean;
     isBookingRequiredLocked?: boolean;
+    sharesBookingSchedule?: boolean;
     isMoreDetailsOpen: boolean;
     formRef?: Ref<HTMLFormElement>;
     onKeyDown?: KeyboardEventHandler<HTMLFormElement>;
@@ -38,6 +39,7 @@ export function ActivityForm({
     isSaving,
     isEditing = false,
     isBookingRequiredLocked = false,
+    sharesBookingSchedule = false,
     isMoreDetailsOpen,
     formRef,
     onKeyDown,
@@ -70,14 +72,14 @@ export function ActivityForm({
                 </label>
             </div>
             <div className="itinerary-form-row itinerary-form-row-schedule">
-                {trip.startDate && trip.endDate ? (
+                {sharesBookingSchedule || (trip.startDate && trip.endDate) ? (
                     <>
                         <label className="itinerary-field itinerary-date-field">
                             <span className="field-label">Date</span>
                             <input
                                 type="date"
-                                min={trip.startDate}
-                                max={trip.endDate}
+                                min={sharesBookingSchedule ? undefined : trip.startDate ?? undefined}
+                                max={sharesBookingSchedule ? undefined : trip.endDate ?? undefined}
                                 value={value.date}
                                 onChange={(event) => {
                                     onChange("date", event.target.value);
@@ -162,7 +164,7 @@ export function ActivityForm({
                 />
                 Booking required
             </label>
-            {!trip.startDate || !trip.endDate ? (
+            {!sharesBookingSchedule && (!trip.startDate || !trip.endDate) ? (
                 <p className="detail-message">
                     Add trip dates in Details before scheduling activities. This draft item will stay unscheduled.
                 </p>

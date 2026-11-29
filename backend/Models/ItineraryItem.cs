@@ -55,7 +55,7 @@ public class ItineraryItem
 
     public int? DurationMinutes
     {
-        get => Schedule.DurationMinutes;
+        get => Schedule.GetDurationMinutes();
         set => Schedule.DurationMinutes = value;
     }
 

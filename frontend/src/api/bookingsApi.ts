@@ -151,11 +151,12 @@ export async function updateBooking(
     tripId: string,
     bookingId: string,
     form: BookingForm,
+    expectedRevision?: string,
 ): Promise<Booking> {
     const response = await apiFetch(`${bookingsUrl(tripId)}/${bookingId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(toBookingRequest(form)),
+        body: JSON.stringify({ ...toBookingRequest(form), expectedRevision }),
     });
     await throwIfApiError(response, "Could not save these changes.");
     return response.json();
@@ -184,21 +185,23 @@ export async function linkBookingActivity(
     bookingId: string,
     activityId: string,
     role: BookingActivityRole,
-): Promise<void> {
+): Promise<{ sharesBookingSchedule: boolean; bookingRevision: string }> {
     const response = await apiFetch(`${bookingsUrl(tripId)}/${bookingId}/activities/${activityId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify({ role, shareSchedule: true }),
     });
     await throwIfApiError(response, "Could not link this booking.");
+    return response.json();
 }
 
 export async function unlinkBookingActivity(
     tripId: string,
     bookingId: string,
     activityId: string,
+    detachBooking = false,
 ): Promise<void> {
-    const response = await apiFetch(`${bookingsUrl(tripId)}/${bookingId}/activities/${activityId}`, {
+    const response = await apiFetch(`${bookingsUrl(tripId)}/${bookingId}/activities/${activityId}${detachBooking ? "?detachBooking=true" : ""}`, {
         method: "DELETE",
     });
     await throwIfApiError(response, "Could not unlink this booking.");

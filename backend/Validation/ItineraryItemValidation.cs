@@ -11,7 +11,7 @@ namespace TravelAssistant.Validation;
 public static class ItineraryItemValidation
 {
     /// <summary>Returns a user-facing validation message, or <c>null</c> when the request is valid.</summary>
-    public static string? Validate(CreateItineraryItemRequest request, Trip trip)
+    public static string? Validate(CreateItineraryItemRequest request, Trip trip, bool allowOutsideTrip = false)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
@@ -43,7 +43,8 @@ public static class ItineraryItemValidation
             return "A start time requires a date.";
         }
 
-        if (request.Date is not null && (trip.StartDate is null || trip.EndDate is null || request.Date < trip.StartDate || request.Date > trip.EndDate))
+        if (!allowOutsideTrip && request.Date is not null
+            && (trip.StartDate is null || trip.EndDate is null || request.Date < trip.StartDate || request.Date > trip.EndDate))
         {
             return "The activity date must fall within the trip dates.";
         }

@@ -34,6 +34,18 @@ public class ItemSchedule
     public string? StartLocation { get; set; }
     public string? EndLocation { get; set; }
 
+    public int? GetDurationMinutes()
+    {
+        if (DurationMinutes is not null) return DurationMinutes;
+        if (StartDate is not DateOnly startDate || StartTime is not TimeOnly startTime || EndTime is not TimeOnly endTime)
+        {
+            return null;
+        }
+
+        var minutes = ((EndDate ?? startDate).ToDateTime(endTime) - startDate.ToDateTime(startTime)).TotalMinutes;
+        return minutes is >= 1 and <= int.MaxValue ? (int)minutes : null;
+    }
+
     public ItemSchedule CopyTo(ItemCore core) => new()
     {
         ItemCore = core,

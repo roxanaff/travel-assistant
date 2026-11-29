@@ -108,6 +108,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
     const deleteTimerRef = useRef<number | null>(null);
     const [newItem, setNewItem] = useState<ItineraryItemForm>(createEmptyItineraryItemForm());
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
+    const [editingSchedule, setEditingSchedule] = useState<{ shared: boolean; revision?: string }>({ shared: false });
     const [editingItem, setEditingItem] = useState<ItineraryItemForm>(createEmptyItineraryItemForm());
     const [isMoreDetailsOpen, setIsMoreDetailsOpen] = useState(false);
     const [linkingActivityId, setLinkingActivityId] = useState<string | null>(null);
@@ -243,7 +244,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
     const saveEdit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (!editingItemId) return;
-        const validationErrors = validateItineraryForm(editingItem, trip);
+        const validationErrors = validateItineraryForm(editingItem, trip, editingSchedule.shared);
         if (Object.keys(validationErrors).length > 0) {
             setFormErrors(validationErrors);
             return;
@@ -257,7 +258,10 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
             const updated = await updateItineraryItem(
                 trip.id,
                 editingItemId,
-                itineraryFormToRequest(editingItem, trip),
+                {
+                    ...itineraryFormToRequest(editingItem, trip, editingSchedule.shared),
+                    ...(editingSchedule.revision && { expectedRevision: editingSchedule.revision }),
+                },
             );
             setItems((current) => current.map((item) => (item.id === updated.id ? updated : item)));
             setEditingItemId(null);
@@ -348,7 +352,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
         setIsLinkingBooking(true);
         setBookingLinkError(null);
         try {
-            await linkBookingActivity(trip.id, booking.id, item.id, selectedBookingRole);
+            const result = await linkBookingActivity(trip.id, booking.id, item.id, selectedBookingRole);
             setBookingReviewError((current) => current?.activityId === item.id ? null : current);
             setItems((current) => current.map((candidate) => candidate.id === item.id
                 ? {
@@ -358,6 +362,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                     bookingRole: selectedBookingRole,
                     bookingName: booking.name,
                     bookingStatus: booking.status,
+                    sharesBookingSchedule: result?.sharesBookingSchedule,
+                    revision: result?.sharesBookingSchedule ? result.bookingRevision : candidate.revision,
                 }
                 : candidate));
             setBookings((current) => current.map((candidate) => candidate.id === booking.id
@@ -396,7 +402,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
         setIsLinkingBooking(true);
         setBookingLinkError(null);
         try {
-            await unlinkBookingActivity(trip.id, item.bookingId, item.id);
+            if (item.sharesBookingSchedule) await unlinkBookingActivity(trip.id, item.bookingId, item.id, true);
+            else await unlinkBookingActivity(trip.id, item.bookingId, item.id);
             setBookingReviewError((current) => current?.activityId === item.id ? null : current);
             setItems((current) => current.map((candidate) => candidate.id === item.id
                 ? {
@@ -405,6 +412,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                     bookingRole: null,
                     bookingName: null,
                     bookingStatus: null,
+                    sharesBookingSchedule: false,
+                    revision: item.sharesBookingSchedule ? undefined : candidate.revision,
                 }
                 : candidate));
             setBookings((current) => current.map((booking) => ({
@@ -465,6 +474,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
     };
 
     const startEditing = (item: ItineraryItem) => {
+        setEditingSchedule({ shared: item.sharesBookingSchedule === true, revision: item.revision });
         setIsAdding(false);
         setAddingForDate(null);
         setEditingItemId(item.id);
@@ -528,6 +538,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
             generalError={formError}
             isSaving={isSaving}
             isEditing={editing}
+            sharesBookingSchedule={editing && editingSchedule.shared}
+            isBookingRequiredLocked={editing && editingSchedule.shared}
             isMoreDetailsOpen={isMoreDetailsOpen}
             formRef={formRef}
             onKeyDown={onFormKeyDown}
@@ -819,6 +831,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                                 onCreated: (booking, wasLinked) => {
                                                     setBookings((current) => [...current, booking]);
                                                     if (wasLinked) {
+                                                        const sharesSchedule = booking.activityLinks
+                                                            .some((link) => link.id === item.id && link.sharesBookingSchedule);
                                                         setItems((current) => current.map((activity) => activity.id === item.id
                                                             ? {
                                                                 ...activity,
@@ -827,6 +841,8 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                                                 bookingRole: "General",
                                                                 bookingName: booking.name,
                                                                 bookingStatus: booking.status,
+                                                                sharesBookingSchedule: sharesSchedule,
+                                                                revision: sharesSchedule ? booking.revision : activity.revision,
                                                             }
                                                             : activity));
                                                     } else {
@@ -879,7 +895,10 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
             {pendingDeletion && <UndoToast message="Activity deleted." onUndo={undoDelete} />}
             {!isLoading && !error && (
                 <div className="itinerary-list">
-                    {getTripDays(trip).map((day) => {
+                    {[...new Set([
+                        ...getTripDays(trip),
+                        ...items.flatMap((item) => item.date ? [item.date] : []),
+                    ])].sort().map((day) => {
                         const dayItems = sortDatedItems(items.filter((item) => item.date === day));
 
                         if (dayItems.length === 0) return null;
@@ -889,10 +908,10 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                 <div className="itinerary-day-heading">
                                     <div className="itinerary-day-title">
                                         <h3>{formatDate(day)}</h3>
-                                        <GroupAddButton
+                                        {trip.startDate && trip.endDate && day >= trip.startDate && day <= trip.endDate && <GroupAddButton
                                             label={`Add an item for ${formatDate(day)}`}
                                             onClick={() => startAdding(day)}
-                                        />
+                                        />}
                                     </div>
                                 </div>
                                 {isAdding && addingForDate === day && form(newItem, saveNewItem)}

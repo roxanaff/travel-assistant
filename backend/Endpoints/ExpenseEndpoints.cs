@@ -231,7 +231,7 @@ public static class ExpenseEndpoints
             {
                 expense.ItemCore.Revision = Guid.NewGuid();
             }
-            else if (hasPlan)
+            else if (hasPlan || await database.ItineraryItems.AnyAsync(item => item.ItemCoreId == expense.ItemCoreId))
             {
                 expense.ItemCore.Revision = Guid.NewGuid();
                 database.ItemPaymentTotals.Remove(expense.PaymentTotals);

@@ -68,6 +68,102 @@ public sealed class BookingApiTests : IAsyncLifetime
         Assert.Equal(remaining.ItemCoreId, (await database.ItemCores.SingleAsync()).Id);
     }
 
+    [Theory]
+    [InlineData("unlink")]
+    [InlineData("detach booking")]
+    [InlineData("booking")]
+    [InlineData("activity")]
+    public async Task MatchingConcertLinkSharesScheduleEditsAndRetainsTheRemainingSchedule(string remove)
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "shared-concert@example.com");
+        var trip = await CreateTripAsync(client);
+        var bookingRequest = CreateBookingRequest(name: "Concert booking", totalCost: 150) with
+        {
+            Category = BookingCategory.ConcertEvent,
+            StartTime = new TimeOnly(19, 0),
+            EndTime = new TimeOnly(20, 0),
+            Location = "Concert hall",
+            StartLocation = null,
+            EndLocation = null
+        };
+        var booking = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings", bookingRequest));
+        var bookingPath = $"{trip}/bookings/{booking.GetProperty("id").GetGuid()}";
+        var activityRequest = new CreateItineraryItemRequest("Concert activity", bookingRequest.StartDate,
+            bookingRequest.StartTime, 60, null, null, ItineraryCategory.Event, 150, "Concert hall",
+            null, ItineraryPriority.MustDo, null);
+        var activity = await ReadJson(await client.PostAsJsonAsync($"{trip}/itinerary-items", activityRequest));
+        var activityId = activity.GetProperty("id").GetGuid();
+        var activityPath = $"{trip}/itinerary-items/{activityId}";
+        var linkPath = $"{bookingPath}/activities/{activityId}";
+        var linked = await ReadJson(await client.PostAsJsonAsync(linkPath,
+            new LinkBookingActivityRequest(BookingActivityRole.General, ShareSchedule: true)));
+        Assert.True(linked.GetProperty("sharesBookingSchedule").GetBoolean());
+        var initialRevision = linked.GetProperty("bookingRevision").GetGuid();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(activityPath, activityRequest)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(bookingPath, bookingRequest)).StatusCode);
+        var editedActivity = await ReadJson(await client.PutAsJsonAsync(activityPath, activityRequest with
+        {
+            DurationMinutes = 90,
+            Location = "New venue",
+            ExpectedRevision = initialRevision
+        }));
+        booking = await ReadJson(await client.GetAsync(bookingPath));
+        Assert.Equal("20:30:00", booking.GetProperty("endTime").GetString());
+        Assert.Equal("New venue", booking.GetProperty("location").GetString());
+        Assert.Equal("Concert booking", booking.GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(bookingPath, bookingRequest with
+        {
+            ExpectedRevision = initialRevision
+        })).StatusCode);
+
+        var outside = new DateOnly(2027, 4, 6);
+        await ReadJson(await client.PutAsJsonAsync(bookingPath, bookingRequest with
+        {
+            StartDate = outside,
+            EndTime = new TimeOnly(20, 30),
+            Location = "Final venue",
+            ExpectedRevision = editedActivity.GetProperty("revision").GetGuid()
+        }));
+        var activities = (await ReadJson(await client.GetAsync($"{trip}/itinerary-items"))).EnumerateArray();
+        activity = Assert.Single(activities);
+        Assert.Equal("2027-04-06", activity.GetProperty("date").GetString());
+        Assert.Equal("Final venue", activity.GetProperty("location").GetString());
+        Assert.Equal(90, activity.GetProperty("durationMinutes").GetInt32());
+        Assert.Empty(await GetReviews(client, trip));
+
+        if (remove == "detach booking")
+        {
+            var updatedBooking = await ReadJson(await client.GetAsync(bookingPath));
+            await ReadJson(await client.PostAsJsonAsync($"{bookingPath}/planned-costs",
+                new CreateBookingPlannedCostRequest("Concert budget", null, updatedBooking.GetProperty("revision").GetGuid())));
+        }
+        var removePath = remove switch
+        {
+            "activity" => activityPath,
+            "booking" => bookingPath,
+            "detach booking" => $"{linkPath}?detachBooking=true",
+            _ => linkPath
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(removePath)).StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
+        Assert.Equal(remove is "unlink" or "detach booking" ? 2 : 1, await database.ItemSchedules.CountAsync());
+        if (remove != "activity")
+        {
+            var retained = await database.ItineraryItems.SingleAsync();
+            Assert.Null(retained.BookingId);
+            Assert.Equal(outside, retained.Date);
+            Assert.Equal(90, retained.DurationMinutes);
+            Assert.Equal("Final venue", retained.Location);
+            if (remove == "detach booking")
+            {
+                var plan = await database.PlannedCosts.SingleAsync();
+                Assert.Equal(retained.ItemCoreId, plan.ItemCoreId);
+            }
+        }
+    }
+
     [Fact]
     public async Task UserCanCreateRoundTripBookingOutsideTripDates()
     {

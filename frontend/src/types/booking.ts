@@ -23,6 +23,7 @@ export type BookingFinancialStatus =
     | "Refunded";
 
 export type BookingActivityLink = {
+    sharesBookingSchedule?: boolean;
     id: string;
     name: string;
     date: string | null;

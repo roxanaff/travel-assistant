@@ -288,6 +288,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
     const [error, setError] = useState<string | null>(null);
     const [isAdding, setIsAdding] = useState(initialBookingDraft !== null);
     const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingScheduleRevision, setEditingScheduleRevision] = useState<string>();
     const [form, setForm] = useState<BookingForm>(
         initialBookingDraft?.form ?? createEmptyBookingForm(),
     );
@@ -583,7 +584,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
         setFormError(null);
         try {
             const saved = editingId
-                ? await updateBooking(trip.id, editingId, form)
+                ? await updateBooking(trip.id, editingId, form, editingScheduleRevision)
                 : await createBooking(trip.id, form);
             let savedWithLinks = saved;
             let sourceActivityWasLinked = false;
@@ -592,7 +593,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                     (activity) => activity.id === sourceActivityId,
                 );
                 try {
-                    await linkBookingActivity(
+                    const result = await linkBookingActivity(
                         trip.id,
                         saved.id,
                         sourceActivityId,
@@ -600,6 +601,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                     );
                     savedWithLinks = {
                         ...saved,
+                        revision: result?.bookingRevision ?? saved.revision,
                         activityLinks: [
                             ...saved.activityLinks,
                             {
@@ -608,6 +610,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                 date: (sourceActivity?.date ?? form.startDate) || null,
                                 startTime: (sourceActivity?.startTime ?? form.startTime) || null,
                                 role: "General",
+                                sharesBookingSchedule: result?.sharesBookingSchedule,
                                 hasPendingBookingUpdateReview: false,
                                 hasPendingActivityUpdateReview: false,
                                 pendingBookingChangeFields: null,
@@ -1037,6 +1040,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
             setPaymentUndo(null);
             setIsAdding(false);
             setEditingId(booking.id);
+            setEditingScheduleRevision(booking.revision);
             setForm(bookingToForm(booking));
             setFormErrors({});
             setFormError(null);
@@ -1168,6 +1172,8 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
     };
 
     const unlinkActivity = async (bookingId: string, activityId: string) => {
+        const sharesSchedule = bookings.find((booking) => booking.id === bookingId)?.activityLinks
+            .some((activity) => activity.id === activityId && activity.sharesBookingSchedule);
         setUnlinkingActivityId(activityId);
         setRelationshipError(null);
         try {
@@ -1185,8 +1191,10 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                     bookingRole: null,
                     bookingName: null,
                     bookingStatus: null,
+                    sharesBookingSchedule: false,
                 }
                 : activity));
+            if (sharesSchedule) refreshBookingPayment();
         } catch (exception) {
             setRelationshipError({
                 bookingId,
@@ -1213,7 +1221,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
         setIsLinkingActivity(true);
         setRelationshipError(null);
         try {
-            await linkBookingActivity(
+            const result = await linkBookingActivity(
                 trip.id,
                 booking.id,
                 activity.id,
@@ -1222,6 +1230,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
             setBookings((current) => current.map((candidate) => candidate.id === booking.id
                 ? {
                     ...candidate,
+                    revision: result?.bookingRevision ?? candidate.revision,
                     activityLinks: [
                         ...candidate.activityLinks.filter((link) => link.id !== activity.id),
                         {
@@ -1230,6 +1239,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                             date: activity.date,
                             startTime: activity.startTime,
                             role: selectedActivityRole,
+                            sharesBookingSchedule: result?.sharesBookingSchedule,
                             hasPendingBookingUpdateReview: false,
                             hasPendingActivityUpdateReview: false,
                             pendingBookingChangeFields: null,
@@ -1327,7 +1337,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                     trip,
                 ),
             );
-            await linkBookingActivity(
+            const result = await linkBookingActivity(
                 trip.id,
                 booking.id,
                 created.id,
@@ -1347,6 +1357,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
             setBookings((current) => current.map((candidate) => candidate.id === booking.id
                 ? {
                     ...candidate,
+                    revision: result?.bookingRevision ?? candidate.revision,
                     activityLinks: [
                         ...candidate.activityLinks,
                         {
@@ -1355,6 +1366,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                             date: linkedCreated.date,
                             startTime: linkedCreated.startTime,
                             role: newActivityRole,
+                            sharesBookingSchedule: result?.sharesBookingSchedule,
                             hasPendingBookingUpdateReview: false,
                             hasPendingActivityUpdateReview: false,
                             pendingBookingChangeFields: null,
