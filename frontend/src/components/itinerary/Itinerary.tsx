@@ -122,17 +122,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
     const [creatingBookingForActivityId, setCreatingBookingForActivityId] = useState<string | null>(null);
     const [dismissingDeletedNoticeId, setDismissingDeletedNoticeId] = useState<string | null>(null);
     const [dismissingBookingChangeId, setDismissingBookingChangeId] = useState<string | null>(null);
-    const expandableItemIds = items
-        .filter((item) =>
-            item.openingTime
-            || item.closingTime
-            || item.location
-            || item.externalLink
-            || item.note
-            || item.bookingRequired
-            || item.bookingId,
-        )
-        .map((item) => item.id);
+    const expandableItemIds = items.map((item) => item.id);
     const {
         areAllExpanded: areAllExpandableItemsExpanded,
         collapse,
@@ -539,7 +529,6 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
             isSaving={isSaving}
             isEditing={editing}
             sharesBookingSchedule={editing && editingSchedule.shared}
-            isBookingRequiredLocked={editing && editingSchedule.shared}
             isMoreDetailsOpen={isMoreDetailsOpen}
             formRef={formRef}
             onKeyDown={onFormKeyDown}
@@ -580,14 +569,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                 : null,
         ].filter(Boolean);
         const openingHours = formatOpeningHours(item);
-        const hasAdditionalDetails = Boolean(
-            openingHours
-            || item.location
-            || item.externalLink
-            || item.note
-            || item.bookingRequired
-            || item.bookingId,
-        );
+        const hasAdditionalDetails = true;
         const itemIsExpanded = isExpanded(item.id);
         const detailsId = `itinerary-details-${item.id}`;
         const openingHoursWarning = getOpeningHoursWarning(item);
@@ -737,128 +719,126 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                 </a>
                             </p>
                         )}
-                        {(item.bookingRequired || item.bookingId) && (
-                            <section className="itinerary-booking-section">
-                                <strong>Booking</strong>
-                                {item.bookingId ? (
-                                    <>
-                                        <div className="itinerary-linked-booking">
-                                            <Link
-                                                className="internal-record-link"
-                                                to={`/trips/${trip.id}/bookings`}
-                                                state={createCardFocusState(item.bookingId)}
-                                            >
-                                                {item.bookingName ?? "View booking"}
-                                                {item.bookingRole && item.bookingRole !== "General"
-                                                    ? ` · ${formatBookingRole(item.bookingRole)}`
-                                                    : ""}
-                                            </Link>
-                                            <button
-                                                className="text-button"
-                                                type="button"
-                                                disabled={isLinkingBooking}
-                                                onClick={() => void unlinkBooking(item)}
-                                            >
-                                                Unlink
-                                            </button>
-                                        </div>
-                                    </>
-                                ) : linkingActivityId === item.id ? (
-                                    <ExistingRecordLinkForm
-                                        ariaLabel="Booking"
-                                        value={selectedBookingId}
-                                        options={bookings.map((booking) => ({
-                                            value: booking.id,
-                                            label: booking.name,
-                                        }))}
-                                        onChange={(value) => {
-                                            setSelectedBookingId(value);
-                                            setSelectedBookingRole("General");
-                                        }}
-                                        placeholder="Select a booking"
-                                        actionLabel="Link booking"
-                                        pendingActionLabel="Linking…"
-                                        isPending={isLinkingBooking}
-                                        onSubmit={() => void linkSelectedBooking(item)}
-                                        onCancel={() => setLinkingActivityId(null)}
-                                        secondarySelect={roleOptions.length > 1 ? {
-                                            ariaLabel: "Journey part",
-                                            value: selectedBookingRole,
-                                            options: roleOptions.map((role) => ({
-                                                value: role,
-                                                label: formatBookingRole(role),
-                                            })),
-                                            onChange: (value) => {
-                                                setSelectedBookingRole(value as BookingActivityRole);
-                                            },
-                                        } : undefined}
-                                    />
-                                ) : creatingBookingForActivityId !== item.id ? (
-                                    <div className="itinerary-booking-actions">
-                                        {bookings.length > 0 && (
-                                            <button
-                                                className="text-button"
-                                                type="button"
-                                                onClick={() => startLinkingBooking(item.id)}
-                                            >
-                                                Link existing booking
-                                            </button>
-                                        )}
+                        <section className="itinerary-booking-section">
+                            <strong>Booking</strong>
+                            {item.bookingId ? (
+                                <>
+                                    <div className="itinerary-linked-booking">
+                                        <Link
+                                            className="internal-record-link"
+                                            to={`/trips/${trip.id}/bookings`}
+                                            state={createCardFocusState(item.bookingId)}
+                                        >
+                                            {item.bookingName ?? "View booking"}
+                                            {item.bookingRole && item.bookingRole !== "General"
+                                                ? ` · ${formatBookingRole(item.bookingRole)}`
+                                                : ""}
+                                        </Link>
                                         <button
                                             className="text-button"
                                             type="button"
-                                            onClick={() => {
-                                                setLinkingActivityId(null);
-                                                setCreatingBookingForActivityId(item.id);
-                                            }}
+                                            disabled={isLinkingBooking}
+                                            onClick={() => void unlinkBooking(item)}
                                         >
-                                            Add new booking
+                                            Unlink
                                         </button>
                                     </div>
-                                ) : <span>Creating a booking</span>}
-                                {bookingLinkError?.activityId === item.id && (
-                                    <InlineMessage variant="error">
-                                        {bookingLinkError.message}
-                                    </InlineMessage>
-                                )}
-                                {creatingBookingForActivityId === item.id && (
-                                    <div className="itinerary-create-booking-form">
-                                        <Bookings
-                                            trip={trip}
-                                            embeddedDraft={{
-                                                activity: item,
-                                                onCancel: () => setCreatingBookingForActivityId(null),
-                                                onCreated: (booking, wasLinked) => {
-                                                    setBookings((current) => [...current, booking]);
-                                                    if (wasLinked) {
-                                                        const sharesSchedule = booking.activityLinks
-                                                            .some((link) => link.id === item.id && link.sharesBookingSchedule);
-                                                        setItems((current) => current.map((activity) => activity.id === item.id
-                                                            ? {
-                                                                ...activity,
-                                                                bookingRequired: true,
-                                                                bookingId: booking.id,
-                                                                bookingRole: "General",
-                                                                bookingName: booking.name,
-                                                                bookingStatus: booking.status,
-                                                                sharesBookingSchedule: sharesSchedule,
-                                                                revision: sharesSchedule ? booking.revision : activity.revision,
-                                                            }
-                                                            : activity));
-                                                    } else {
-                                                        setBookingLinkError({
-                                                            activityId: item.id,
-                                                            message: `“${booking.name}” was created, but it could not be linked. You can link it here as an existing booking.`,
-                                                        });
-                                                    }
-                                                    setCreatingBookingForActivityId(null);
-                                                },
-                                            }}
-                                        />
-                                    </div>
-                                )}
-                            </section>
-                        )}
+                                </>
+                            ) : linkingActivityId === item.id ? (
+                                <ExistingRecordLinkForm
+                                    ariaLabel="Booking"
+                                    value={selectedBookingId}
+                                    options={bookings.map((booking) => ({
+                                        value: booking.id,
+                                        label: booking.name,
+                                    }))}
+                                    onChange={(value) => {
+                                        setSelectedBookingId(value);
+                                        setSelectedBookingRole("General");
+                                    }}
+                                    placeholder="Select a booking"
+                                    actionLabel="Link booking"
+                                    pendingActionLabel="Linking…"
+                                    isPending={isLinkingBooking}
+                                    onSubmit={() => void linkSelectedBooking(item)}
+                                    onCancel={() => setLinkingActivityId(null)}
+                                    secondarySelect={roleOptions.length > 1 ? {
+                                        ariaLabel: "Journey part",
+                                        value: selectedBookingRole,
+                                        options: roleOptions.map((role) => ({
+                                            value: role,
+                                            label: formatBookingRole(role),
+                                        })),
+                                        onChange: (value) => {
+                                            setSelectedBookingRole(value as BookingActivityRole);
+                                        },
+                                    } : undefined}
+                                />
+                            ) : creatingBookingForActivityId !== item.id ? (
+                                <div className="itinerary-booking-actions">
+                                    {bookings.length > 0 && (
+                                        <button
+                                            className="text-button"
+                                            type="button"
+                                            onClick={() => startLinkingBooking(item.id)}
+                                        >
+                                            Link existing booking
+                                        </button>
+                                    )}
+                                    <button
+                                        className="text-button"
+                                        type="button"
+                                        onClick={() => {
+                                            setLinkingActivityId(null);
+                                            setCreatingBookingForActivityId(item.id);
+                                        }}
+                                    >
+                                        Add new booking
+                                    </button>
+                                </div>
+                            ) : <span>Creating a booking</span>}
+                            {bookingLinkError?.activityId === item.id && (
+                                <InlineMessage variant="error">
+                                    {bookingLinkError.message}
+                                </InlineMessage>
+                            )}
+                            {creatingBookingForActivityId === item.id && (
+                                <div className="itinerary-create-booking-form">
+                                    <Bookings
+                                        trip={trip}
+                                        embeddedDraft={{
+                                            activity: item,
+                                            onCancel: () => setCreatingBookingForActivityId(null),
+                                            onCreated: (booking, wasLinked) => {
+                                                setBookings((current) => [...current, booking]);
+                                                if (wasLinked) {
+                                                    const sharesSchedule = booking.activityLinks
+                                                        .some((link) => link.id === item.id && link.sharesBookingSchedule);
+                                                    setItems((current) => current.map((activity) => activity.id === item.id
+                                                        ? {
+                                                            ...activity,
+                                                            bookingRequired: true,
+                                                            bookingId: booking.id,
+                                                            bookingRole: "General",
+                                                            bookingName: booking.name,
+                                                            bookingStatus: booking.status,
+                                                            sharesBookingSchedule: sharesSchedule,
+                                                            revision: sharesSchedule ? booking.revision : activity.revision,
+                                                        }
+                                                        : activity));
+                                                } else {
+                                                    setBookingLinkError({
+                                                        activityId: item.id,
+                                                        message: `“${booking.name}” was created, but it could not be linked. You can link it here as an existing booking.`,
+                                                    });
+                                                }
+                                                setCreatingBookingForActivityId(null);
+                                            },
+                                        }}
+                                    />
+                                </div>
+                            )}
+                        </section>
                         {item.note && (
                             <p className="aligned-detail-row">
                                 <strong>Notes</strong>
@@ -957,5 +937,5 @@ function getBookingState(item: ItineraryItem) {
         return "Booking linked";
     }
 
-    return item.bookingRequired ? "Booking required" : null;
+    return null;
 }

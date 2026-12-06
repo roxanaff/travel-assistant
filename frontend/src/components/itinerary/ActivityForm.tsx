@@ -19,7 +19,6 @@ type Props = {
     generalError: string | null;
     isSaving: boolean;
     isEditing?: boolean;
-    isBookingRequiredLocked?: boolean;
     sharesBookingSchedule?: boolean;
     isMoreDetailsOpen: boolean;
     formRef?: Ref<HTMLFormElement>;
@@ -38,7 +37,6 @@ export function ActivityForm({
     generalError,
     isSaving,
     isEditing = false,
-    isBookingRequiredLocked = false,
     sharesBookingSchedule = false,
     isMoreDetailsOpen,
     formRef,
@@ -155,15 +153,6 @@ export function ActivityForm({
                     {errors.cost && <span className="form-field-error">{errors.cost}</span>}
                 </label>
             </div>
-            <label className="itinerary-booking-required">
-                <input
-                    type="checkbox"
-                    checked={value.bookingRequired}
-                    disabled={isBookingRequiredLocked}
-                    onChange={(event) => onChange("bookingRequired", event.target.checked)}
-                />
-                Booking required
-            </label>
             {!sharesBookingSchedule && (!trip.startDate || !trip.endDate) ? (
                 <p className="detail-message">
                     Add trip dates in Details before scheduling activities. This draft item will stay unscheduled.

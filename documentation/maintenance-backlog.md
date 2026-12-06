@@ -20,6 +20,9 @@ Add confirmed bugs here with a concise description, affected area, reproduction 
 
 ## Usability and interaction improvements
 
+- [P2] Activity duration — Replace the time-of-day picker with a duration control for hours and
+  minutes. Opening an empty duration field currently highlights the current clock time.
+
 - [P2] Sign-in form — During the UI pass, add more vertical space between the form-level error
   message and the first field. Check the spacing when the message wraps on a narrow screen.
 - [P2] Linking forms — During the UI pass, explore showing one decision at a time when linking requires

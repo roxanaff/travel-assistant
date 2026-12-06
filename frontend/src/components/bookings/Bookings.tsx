@@ -2224,7 +2224,6 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                     errors={newActivityErrors}
                                     generalError={newActivityError}
                                     isSaving={isSavingActivity}
-                                    isBookingRequiredLocked
                                     isMoreDetailsOpen={isActivityMoreDetailsOpen}
                                     onChange={updateNewActivity}
                                     onToggleMoreDetails={() => setIsActivityMoreDetailsOpen((current) => !current)}

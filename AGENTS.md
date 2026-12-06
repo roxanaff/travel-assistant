@@ -79,3 +79,7 @@ place; reference it elsewhere instead of copying it.
   Preserve existing content; separate agreements from open questions/deferred ideas.
 - Verification must match the affected area and risk. Passing tests does not establish
   user acceptance. Report meaningful limits and leave a clear manual test handoff.
+- After each change that affects app behavior, open the local app in a browser and
+  exercise the affected flow before handing it back. Report what was checked, what
+  happened, and short steps to reproduce it. If browser verification is blocked,
+  state the blocker and which behavior remains unchecked.
