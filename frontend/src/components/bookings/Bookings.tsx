@@ -1,3 +1,4 @@
+import { useEventScheduleLinkChoices } from "../shared/EventScheduleLinkChoices";
 // Booking feature for one trip: list and edit reservations, and show links
 // to itinerary activities. API files send changes to the backend for saving.
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -225,6 +226,7 @@ const getImmediateErrors = (values: BookingForm): FormErrors => {
 
 /** Renders the trip's reservation register and its create/edit workflow. */
 export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
+    const scheduleLink = useEventScheduleLinkChoices();
     const navigate = useNavigate();
     const initialBookingDraft = embeddedDraft
         ? {
@@ -1209,6 +1211,7 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
         requestBudgetTransition(() => {
             setLinkingBookingId(bookingId);
             setSelectedActivityId("");
+            scheduleLink.showReview(null);
             setSelectedActivityRole("General");
             setRelationshipError(null);
         });
@@ -1226,18 +1229,24 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                 booking.id,
                 activity.id,
                 selectedActivityRole,
+                { reviewSchedule: true, scheduleSelection: scheduleLink.selection },
             );
+            if (result?.scheduleReview) {
+                scheduleLink.showReview(result.scheduleReview);
+                return;
+            }
             setBookings((current) => current.map((candidate) => candidate.id === booking.id
                 ? {
                     ...candidate,
+                    ...result?.schedule,
                     revision: result?.bookingRevision ?? candidate.revision,
                     activityLinks: [
                         ...candidate.activityLinks.filter((link) => link.id !== activity.id),
                         {
                             id: activity.id,
                             name: activity.name,
-                            date: activity.date,
-                            startTime: activity.startTime,
+                            date: result?.schedule?.startDate ?? activity.date,
+                            startTime: result?.schedule ? result.schedule.startTime : activity.startTime,
                             role: selectedActivityRole,
                             sharesBookingSchedule: result?.sharesBookingSchedule,
                             hasPendingBookingUpdateReview: false,
@@ -1256,10 +1265,19 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                     bookingRole: selectedActivityRole,
                     bookingName: booking.name,
                     bookingStatus: booking.status,
+                    ...(result?.schedule && {
+                        date: result.schedule.startDate,
+                        startTime: result.schedule.startTime,
+                        durationMinutes: result.schedule.durationMinutes,
+                        location: result.schedule.location,
+                        sharesBookingSchedule: true,
+                        revision: result.bookingRevision,
+                    }),
                 }
                 : candidate));
             setLinkingBookingId(null);
             setSelectedActivityId("");
+            scheduleLink.showReview(null);
         } catch (exception) {
             setRelationshipError({
                 bookingId: booking.id,
@@ -2148,8 +2166,12 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                             value: activity.id,
                                             label: activity.name,
                                         }))}
-                                        onChange={setSelectedActivityId}
+                                        onChange={(value) => {
+                                            setSelectedActivityId(value);
+                                            scheduleLink.showReview(null);
+                                        }}
                                         placeholder="Select an activity"
+                                        canSubmit={scheduleLink.ready}
                                         actionLabel="Link activity"
                                         pendingActionLabel="Linking…"
                                         isPending={isLinkingActivity}
@@ -2166,7 +2188,9 @@ export function Bookings({ trip, setHasUnsavedForm, embeddedDraft }: Props) {
                                                 value as BookingActivityRole,
                                             ),
                                         } : undefined}
-                                    />
+                                    >
+                                        {scheduleLink.render(isLinkingActivity)}
+                                    </ExistingRecordLinkForm>
                                 ) : creatingActivityForBookingId !== booking.id && (
                                     <div className="booking-activity-actions">
                                         {linkableActivities.length > 0 && (

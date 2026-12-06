@@ -1,3 +1,4 @@
+import { useEventScheduleLinkChoices } from "../shared/EventScheduleLinkChoices";
 // Itinerary feature for one trip: show dated and unscheduled activities,
 // handle their forms, and manage visible links to bookings.
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -84,6 +85,7 @@ type PendingDeletion = {
 
 /** Renders and coordinates all activities belonging to the current trip. */
 export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
+    const scheduleLink = useEventScheduleLinkChoices();
     const [items, setItems] = useState<ItineraryItem[]>([]);
     const linkedReviews = useLinkedRecordReviews(trip.id, "Activity", items);
     const {
@@ -331,6 +333,7 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
     const startLinkingBooking = (itemId: string) => {
         setLinkingActivityId(itemId);
         setSelectedBookingId("");
+        scheduleLink.showReview(null);
         setSelectedBookingRole("General");
         setBookingLinkError(null);
     };
@@ -342,7 +345,14 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
         setIsLinkingBooking(true);
         setBookingLinkError(null);
         try {
-            const result = await linkBookingActivity(trip.id, booking.id, item.id, selectedBookingRole);
+            const result = await linkBookingActivity(
+                trip.id, booking.id, item.id, selectedBookingRole,
+                { reviewSchedule: true, scheduleSelection: scheduleLink.selection },
+            );
+            if (result?.scheduleReview) {
+                scheduleLink.showReview(result.scheduleReview);
+                return;
+            }
             setBookingReviewError((current) => current?.activityId === item.id ? null : current);
             setItems((current) => current.map((candidate) => candidate.id === item.id
                 ? {
@@ -352,6 +362,12 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                     bookingRole: selectedBookingRole,
                     bookingName: booking.name,
                     bookingStatus: booking.status,
+                    ...(result?.schedule && {
+                        date: result.schedule.startDate,
+                        startTime: result.schedule.startTime,
+                        durationMinutes: result.schedule.durationMinutes,
+                        location: result.schedule.location,
+                    }),
                     sharesBookingSchedule: result?.sharesBookingSchedule,
                     revision: result?.sharesBookingSchedule ? result.bookingRevision : candidate.revision,
                 }
@@ -359,14 +375,17 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
             setBookings((current) => current.map((candidate) => candidate.id === booking.id
                 ? {
                     ...candidate,
+                    ...result?.schedule,
+                    revision: result?.bookingRevision ?? candidate.revision,
                     activityLinks: [
                         ...candidate.activityLinks.filter((link) => link.id !== item.id),
                         {
                             id: item.id,
                             name: item.name,
-                            date: item.date,
-                            startTime: item.startTime,
+                            date: result?.schedule?.startDate ?? item.date,
+                            startTime: result?.schedule ? result.schedule.startTime : item.startTime,
                             role: selectedBookingRole,
+                            sharesBookingSchedule: result?.sharesBookingSchedule,
                             hasPendingBookingUpdateReview: false,
                             hasPendingActivityUpdateReview: false,
                             pendingBookingChangeFields: null,
@@ -754,9 +773,11 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                     }))}
                                     onChange={(value) => {
                                         setSelectedBookingId(value);
+                                        scheduleLink.showReview(null);
                                         setSelectedBookingRole("General");
                                     }}
                                     placeholder="Select a booking"
+                                    canSubmit={scheduleLink.ready}
                                     actionLabel="Link booking"
                                     pendingActionLabel="Linking…"
                                     isPending={isLinkingBooking}
@@ -773,7 +794,9 @@ export function Itinerary({ trip, setHasUnsavedForm }: ItineraryProps) {
                                             setSelectedBookingRole(value as BookingActivityRole);
                                         },
                                     } : undefined}
-                                />
+                                >
+                                    {scheduleLink.render(isLinkingBooking)}
+                                </ExistingRecordLinkForm>
                             ) : creatingBookingForActivityId !== item.id ? (
                                 <div className="itinerary-booking-actions">
                                     {bookings.length > 0 && (

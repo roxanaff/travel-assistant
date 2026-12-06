@@ -404,8 +404,12 @@ New links requested by the app can share the primary schedule for Museum/Attract
 Tour/Activity, Concert/Event, and Restaurant bookings. Use the General role and
 require matching dates, times, duration and venue before moving the activity onto
 the booking's schedule and core. Keep existing and mismatched links on the review
-path until the value-selection workflow is ready. Costs remain on their current
-paths in this slice.
+path when they were created before schedule selection or are ineligible to share.
+When linking two existing eligible entries, choose a source for each differing
+date, start time, duration or venue and preview the choices before confirming.
+Cancel leaves both entries separate. Confirm checks both revisions and saves the
+shared schedule and link together. An unscheduled activity must use the booking's
+date. Costs continue through the existing review path.
 
 Edits through either form operate on the same schedule. A changed activity duration
 updates the booking end when the date and time are known. Setting a date is required

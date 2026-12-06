@@ -73,6 +73,7 @@ public sealed class BookingApiTests : IAsyncLifetime
     [InlineData("detach booking")]
     [InlineData("booking")]
     [InlineData("activity")]
+    [InlineData("reconcile")]
     public async Task MatchingConcertLinkSharesScheduleEditsAndRetainsTheRemainingSchedule(string remove)
     {
         using var client = CreateClient();
@@ -96,10 +97,47 @@ public sealed class BookingApiTests : IAsyncLifetime
         var activityId = activity.GetProperty("id").GetGuid();
         var activityPath = $"{trip}/itinerary-items/{activityId}";
         var linkPath = $"{bookingPath}/activities/{activityId}";
-        var linked = await ReadJson(await client.PostAsJsonAsync(linkPath,
-            new LinkBookingActivityRequest(BookingActivityRole.General, ShareSchedule: true)));
+        var link = new LinkBookingActivityRequest(BookingActivityRole.General, ShareSchedule: true, ReviewSchedule: true);
+        if (remove == "reconcile")
+        {
+            await ReadJson(await client.PutAsJsonAsync(activityPath, activityRequest with
+            {
+                Date = null, StartTime = null, Location = "Alternate venue",
+            }));
+            var preview = (await ReadJson(await client.PostAsJsonAsync(linkPath, link))).GetProperty("scheduleReview");
+            var selection = new EventScheduleSelection(
+                preview.GetProperty("bookingRevision").GetGuid(),
+                preview.GetProperty("activityRevision").GetGuid(),
+                new() { ["Date"] = false, ["Start time"] = false, ["Venue"] = true });
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(linkPath, link with
+            {
+                ScheduleSelection = selection with { BookingRevision = Guid.NewGuid() },
+            })).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(linkPath, link with
+            {
+                ScheduleSelection = selection with { ActivityRevision = Guid.NewGuid() },
+            })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(linkPath, link with
+            {
+                ScheduleSelection = selection with
+                {
+                    UseActivityValue = new() { ["Date"] = true, ["Start time"] = false, ["Venue"] = true },
+                },
+            })).StatusCode);
+            link = link with { ScheduleSelection = selection };
+        }
+
+        var linked = await ReadJson(await client.PostAsJsonAsync(linkPath, link));
         Assert.True(linked.GetProperty("sharesBookingSchedule").GetBoolean());
         var initialRevision = linked.GetProperty("bookingRevision").GetGuid();
+        if (remove == "reconcile")
+        {
+            var retry = await ReadJson(await client.PostAsJsonAsync(linkPath, link));
+            Assert.Equal(initialRevision, retry.GetProperty("bookingRevision").GetGuid());
+            Assert.Equal(linked.GetProperty("schedule").GetRawText(), retry.GetProperty("schedule").GetRawText());
+            Assert.Equal("Alternate venue", retry.GetProperty("schedule").GetProperty("location").GetString());
+            return;
+        }
         Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(activityPath, activityRequest)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(bookingPath, bookingRequest)).StatusCode);
         var editedActivity = await ReadJson(await client.PutAsJsonAsync(activityPath, activityRequest with

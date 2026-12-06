@@ -31,4 +31,13 @@ public record SaveBookingRequest(
     Guid? ExpectedRevision = null
 );
 
-public record LinkBookingActivityRequest(BookingActivityRole Role, bool ShareSchedule = false);
+public record LinkBookingActivityRequest(
+    BookingActivityRole Role,
+    bool ShareSchedule = false,
+    bool ReviewSchedule = false,
+    EventScheduleSelection? ScheduleSelection = null);
+
+public record EventScheduleSelection(
+    Guid BookingRevision,
+    Guid ActivityRevision,
+    Dictionary<string, bool> UseActivityValue);

@@ -305,13 +305,37 @@ public static class BookingEndpoints
 
             if (SharedEventSchedule.IsShared(booking, activity))
             {
-                return Results.Ok(new { activity.Id, activity.BookingId, activity.BookingRole, SharesBookingSchedule = true,
-                    BookingRevision = booking.ItemCore.Revision });
+                return ActivityLinkResponse(booking, activity, true);
             }
 
-            var shareSchedule = request.ShareSchedule && SharedEventSchedule.CanShare(booking, activity, request.Role)
+            var eligible = request.ShareSchedule && SharedEventSchedule.IsEligible(booking, activity, request.Role)
                 && !await database.PlannedCosts.AnyAsync(plan => plan.ItemCoreId == activity.ItemCoreId)
                 && !await database.Expenses.AnyAsync(expense => expense.ItemCoreId == activity.ItemCoreId);
+            var differences = eligible ? SharedEventSchedule.Differences(booking, activity) : [];
+            if (request.ScheduleSelection is { } selection)
+            {
+                if (!eligible || selection.BookingRevision != booking.ItemCore.Revision
+                    || selection.ActivityRevision != activity.ItemCore.Revision)
+                {
+                    return Results.Conflict("The booking or activity changed while linking. Reopen the link form and try again.");
+                }
+
+                if (SharedEventSchedule.ApplySelection(booking, activity, differences, selection) is { } error)
+                {
+                    return Results.BadRequest(error);
+                }
+            }
+            else if (request.ReviewSchedule && differences.Length > 0)
+            {
+                return Results.Ok(new { ScheduleReview = new
+                {
+                    BookingRevision = booking.ItemCore.Revision,
+                    ActivityRevision = activity.ItemCore.Revision,
+                    Differences = differences,
+                } });
+            }
+
+            var shareSchedule = eligible && (differences.Length == 0 || request.ScheduleSelection is not null);
             activity.BookingId = booking.Id;
             await LinkedRecordReviews.ClearPairAsync(database, booking.Id, activity.Id);
             activity.BookingRole = request.Role;
@@ -332,8 +356,7 @@ public static class BookingEndpoints
                 return Results.Conflict("The booking or activity changed while linking. Refresh and try again.");
             }
 
-            return Results.Ok(new { activity.Id, activity.BookingId, activity.BookingRole, SharesBookingSchedule = shareSchedule,
-                BookingRevision = booking.ItemCore.Revision });
+            return ActivityLinkResponse(booking, activity, shareSchedule);
         }).WithName("LinkBookingActivity");
 
         routes.MapDelete("/bookings/{id:guid}/activities/{activityId:guid}", async (
@@ -781,6 +804,25 @@ public static class BookingEndpoints
 
         return app;
     }
+
+    private static IResult ActivityLinkResponse(Booking booking, ItineraryItem activity, bool sharesSchedule) =>
+        Results.Ok(new
+        {
+            activity.Id,
+            activity.BookingId,
+            activity.BookingRole,
+            SharesBookingSchedule = sharesSchedule,
+            BookingRevision = booking.ItemCore.Revision,
+            Schedule = sharesSchedule ? new
+            {
+                booking.StartDate,
+                booking.StartTime,
+                booking.EndDate,
+                booking.EndTime,
+                booking.Location,
+                activity.DurationMinutes,
+            } : null,
+        });
 
     private static Task<Booking?> FindBooking(Guid tripId, Guid id, TravelAssistantDbContext database) =>
         database.Bookings

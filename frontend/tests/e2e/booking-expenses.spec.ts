@@ -63,7 +63,7 @@ test("booking payment summaries and refund pills remain clear on desktop and mob
     await expect(details).toContainText("Refunded€50 · Net cost €30");
 });
 
-test("linking an existing activity immediately reviews differences without synchronising", async ({ page }) => {
+test("linking an existing activity previews and resolves schedule differences", async ({ page }) => {
     await page.goto("/register");
     await page.getByLabel("Name").fill("Activity link traveller");
     await page.getByLabel("Email").fill(`activity-mismatch-${Date.now()}@example.test`);
@@ -95,28 +95,31 @@ test("linking an existing activity immediately reviews differences without synch
     await page.getByRole("button", { name: "Link existing activity" }).click();
     await page.getByLabel("Activity", { exact: true }).selectOption(activity.id);
     await page.getByRole("button", { name: "Link activity", exact: true }).click();
-    const warning = page.locator(".linked-record-warning");
-    await expect(warning).toContainText("linked values differ");
-    await expect(warning).toContainText("Date 2 Apr 2027 · Activity date 3 Apr 2027");
-    expect((await browserRequest(page, `${tripApi}/bookings/${booking.id}`)).body.startDate).toBe("2027-04-02");
-    expect((await browserRequest(page, `${tripApi}/itinerary-items`)).body[0].date).toBe("2027-04-03");
-    await warning.getByRole("button", { name: "Keep as is" }).click();
-    await expect(warning).toHaveCount(0);
+    await expect(page.getByText("Choose the schedule values both entries will use.")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect((await browserRequest(page, `${tripApi}/itinerary-items`)).body[0].bookingId).toBeNull();
+
     await page.getByRole("link", { name: "Itinerary", exact: true }).click();
-    await expect(warning).toContainText("Booking “Museum reservation”: linked values differ");
-    await expect(warning).toContainText("Duration 90 min · Booking duration 60 min");
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: test.info().outputPath("activity-link-differences-mobile.png"), fullPage: true });
-    await warning.getByRole("button", { name: "Update", exact: true }).click();
-    await expect(warning).toHaveCount(0);
+    await page.getByRole("button", { name: "Link existing booking" }).click();
+    await page.getByLabel("Booking", { exact: true }).selectOption(booking.id);
+    await page.getByRole("button", { name: "Link booking", exact: true }).click();
+    await page.getByRole("radio", { name: "Activity · 3 Apr 2027" }).check();
+    await page.getByRole("radio", { name: "Booking · 09:00" }).check();
+    await page.getByRole("radio", { name: "Activity · 90 min" }).check();
+    await page.getByRole("radio", { name: "Booking · Museum" }).check();
+    await expect(page.getByText(/^Both entries will use/)).toContainText("duration: 90 min");
+    await page.getByRole("button", { name: "Link booking", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Museum reservation", exact: true })).toBeVisible();
+
+    const savedBooking = (await browserRequest(page, `${tripApi}/bookings/${booking.id}`)).body;
     const updated = (await browserRequest(page, `${tripApi}/itinerary-items`)).body[0];
-    expect(updated.date).toBe("2027-04-02");
+    expect(savedBooking.startDate).toBe("2027-04-03");
+    expect(savedBooking.endTime).toBe("10:30:00");
+    expect(updated.date).toBe("2027-04-03");
     expect(updated.startTime).toBe("09:00:00");
-    expect(updated.durationMinutes).toBe(60);
+    expect(updated.durationMinutes).toBe(90);
     expect(updated.location).toBe("Museum");
-    expect(updated.cost).toBe(100);
-    expect((await browserRequest(page, `${tripApi}/linked-record-reviews`)).body).toEqual([]);
+    expect(updated.cost).toBe(80);
     expect((await browserRequest(page, `${tripApi}/expenses`)).body).toEqual([]);
 });
 

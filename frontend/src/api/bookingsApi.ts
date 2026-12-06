@@ -180,16 +180,44 @@ export async function dismissBookingDeletedLinkNotices(
     await throwIfApiError(response, "Could not dismiss this message.");
 }
 
+export interface EventScheduleReview {
+    bookingRevision: string;
+    activityRevision: string;
+    differences: {
+        field: string;
+        booking: string | number | null;
+        activity: string | number | null;
+        canUseActivity: boolean;
+    }[];
+}
+
 export async function linkBookingActivity(
     tripId: string,
     bookingId: string,
     activityId: string,
     role: BookingActivityRole,
-): Promise<{ sharesBookingSchedule: boolean; bookingRevision: string }> {
+    schedule?: { reviewSchedule: true; scheduleSelection?: {
+        bookingRevision: string;
+        activityRevision: string;
+        useActivityValue: Record<string, boolean>;
+    } },
+): Promise<{
+    sharesBookingSchedule: boolean;
+    bookingRevision: string;
+    scheduleReview?: EventScheduleReview;
+    schedule?: {
+        startDate: string;
+        startTime: string | null;
+        endDate: string | null;
+        endTime: string | null;
+        location: string | null;
+        durationMinutes: number | null;
+    } | null;
+}> {
     const response = await apiFetch(`${bookingsUrl(tripId)}/${bookingId}/activities/${activityId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role, shareSchedule: true }),
+        body: JSON.stringify({ role, shareSchedule: true, ...schedule }),
     });
     await throwIfApiError(response, "Could not link this booking.");
     return response.json();

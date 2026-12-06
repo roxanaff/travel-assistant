@@ -15,12 +15,49 @@ public static class SharedEventSchedule
     public static bool IsShared(Booking booking, ItineraryItem activity) =>
         activity.ScheduleId == booking.PrimaryScheduleId && activity.ItemCoreId == booking.ItemCoreId;
 
-    public static bool CanShare(Booking booking, ItineraryItem activity, BookingActivityRole role) =>
+    public static bool IsEligible(Booking booking, ItineraryItem activity, BookingActivityRole role) =>
         Supports(booking.Category) && role == BookingActivityRole.General
-        && booking.Activities.All(item => item.Id == activity.Id)
-        && activity.Date == booking.StartDate && activity.StartTime == booking.StartTime
-        && activity.DurationMinutes == booking.PrimarySchedule.GetDurationMinutes()
-        && activity.Location == booking.Location;
+        && booking.Activities.All(item => item.Id == activity.Id);
+
+    public record ScheduleDifference(string Field, object? Booking, object? Activity)
+    {
+        public bool CanUseActivity => Field != "Date" || Activity is not null;
+    }
+
+    public static ScheduleDifference[] Differences(Booking booking, ItineraryItem activity) =>
+        new ScheduleDifference[]
+        {
+            new("Date", booking.StartDate, activity.Date),
+            new("Start time", booking.StartTime, activity.StartTime),
+            new("Duration", booking.PrimarySchedule.GetDurationMinutes(), activity.DurationMinutes),
+            new("Venue", booking.Location, activity.Location),
+        }.Where(field => !Equals(field.Booking, field.Activity)).ToArray();
+
+    public static string? ApplySelection(
+        Booking booking, ItineraryItem activity, ScheduleDifference[] differences, EventScheduleSelection selection)
+    {
+        var choices = selection.UseActivityValue;
+        if (choices is null || choices.Count != differences.Length
+            || differences.Any(field => !choices.TryGetValue(field.Field, out var useActivity)
+                || (useActivity && !field.CanUseActivity)))
+        {
+            return "Choose an available value for each schedule difference.";
+        }
+
+        return ApplyActivityEdit(booking, new CreateItineraryItemRequest(
+            activity.Name,
+            choices.GetValueOrDefault("Date") ? activity.Date : booking.StartDate,
+            choices.GetValueOrDefault("Start time") ? activity.StartTime : booking.StartTime,
+            choices.GetValueOrDefault("Duration") ? activity.DurationMinutes : booking.PrimarySchedule.GetDurationMinutes(),
+            activity.OpeningTime,
+            activity.ClosingTime,
+            activity.Category,
+            activity.Cost,
+            choices.GetValueOrDefault("Venue") ? activity.Location : booking.Location,
+            activity.ExternalLink,
+            activity.Priority,
+            activity.Note));
+    }
 
     public static void Link(TravelAssistantDbContext database, Booking booking, ItineraryItem activity)
     {
