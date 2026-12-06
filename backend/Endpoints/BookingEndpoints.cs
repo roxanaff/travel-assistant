@@ -83,7 +83,7 @@ public static class BookingEndpoints
                 ItemCost = new ItemCost { ItemCore = core },
                 PaymentTotals = new ItemPaymentTotals { ItemCore = core }
             };
-            ApplyRequest(booking, request);
+            ApplyRequest(booking, request, database);
             database.Bookings.Add(booking);
             await database.SaveChangesAsync();
 
@@ -153,7 +153,7 @@ public static class BookingEndpoints
                 }
             }
 
-            ApplyRequest(booking, request);
+            ApplyRequest(booking, request, database);
             await LinkedRecordReviews.TrackAsync(database, booking);
             try
             {
@@ -236,6 +236,7 @@ public static class BookingEndpoints
                 booking.ItemCore.Revision = Guid.NewGuid();
                 if (retainSchedule) SharedEventSchedule.RetainActivityDuration(booking.PrimarySchedule);
                 else database.ItemSchedules.Remove(booking.PrimarySchedule);
+                if (booking.ReturnSchedule is { } returnSchedule) database.ItemSchedules.Remove(returnSchedule);
                 if (!retainCost) database.ItemCosts.Remove(booking.ItemCost);
                 if (!retainPayments) database.ItemPaymentTotals.Remove(booking.PaymentTotals);
             }
@@ -832,7 +833,7 @@ public static class BookingEndpoints
             .Include(booking => booking.ItemCost).ThenInclude(cost => cost.PlannedCost)
             .SingleOrDefaultAsync(booking => booking.Id == id && booking.TripId == tripId);
 
-    private static void ApplyRequest(Booking booking, SaveBookingRequest request)
+    private static void ApplyRequest(Booking booking, SaveBookingRequest request, TravelAssistantDbContext database)
     {
         booking.Name = request.Name.Trim();
         booking.Category = request.Category;
@@ -860,12 +861,31 @@ public static class BookingEndpoints
         booking.Location = NormalizeOptionalText(request.Location);
         booking.StartLocation = NormalizeOptionalText(request.StartLocation);
         booking.EndLocation = NormalizeOptionalText(request.EndLocation);
-        booking.ReturnStartDate = request.ReturnStartDate;
-        booking.ReturnStartTime = request.ReturnStartTime;
-        booking.ReturnStartLocation = NormalizeOptionalText(request.ReturnStartLocation);
-        booking.ReturnEndDate = request.ReturnEndDate;
-        booking.ReturnEndTime = request.ReturnEndTime;
-        booking.ReturnEndLocation = NormalizeOptionalText(request.ReturnEndLocation);
+        if (request.ReturnStartDate is { } returnDate)
+        {
+            if (booking.ReturnSchedule is null)
+            {
+                booking.ReturnSchedule = new ItemSchedule
+                {
+                    ItemCore = booking.ItemCore,
+                    Kind = ItemScheduleKind.Journey,
+                    FixedSlot = ItemScheduleSlot.Return,
+                };
+                database.ItemSchedules.Add(booking.ReturnSchedule);
+            }
+            booking.ReturnSchedule.StartDate = returnDate;
+            booking.ReturnSchedule.StartTime = request.ReturnStartTime;
+            booking.ReturnSchedule.StartLocation = NormalizeOptionalText(request.ReturnStartLocation);
+            booking.ReturnSchedule.EndDate = request.ReturnEndDate;
+            booking.ReturnSchedule.EndTime = request.ReturnEndTime;
+            booking.ReturnSchedule.EndLocation = NormalizeOptionalText(request.ReturnEndLocation);
+        }
+        else if (booking.ReturnSchedule is { } previousReturn)
+        {
+            booking.ReturnSchedule = null;
+            booking.ReturnScheduleId = null;
+            database.ItemSchedules.Remove(previousReturn);
+        }
         booking.ExternalLink = NormalizeOptionalText(request.ExternalLink);
         booking.Note = NormalizeOptionalText(request.Note);
         booking.TotalCost = request.TotalCost;

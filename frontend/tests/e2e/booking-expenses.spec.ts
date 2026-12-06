@@ -123,6 +123,42 @@ test("linking an existing activity previews and resolves schedule differences", 
     expect((await browserRequest(page, `${tripApi}/expenses`)).body).toEqual([]);
 });
 
+test("editing a round trip preserves the separate return schedule", async ({ page }) => {
+    await page.goto("/register");
+    await page.getByLabel("Name").fill("Round trip traveller");
+    await page.getByLabel("Email").fill(`round-trip-${Date.now()}@example.test`);
+    await page.getByLabel("Password").fill("password123");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("heading", { name: "Your trips" })).toBeVisible();
+    const trip = (await browserRequest(page, `${api}/trips`, {
+        name: "Round trip", startDate: "2027-04-02", endDate: "2027-04-05", currency: "EUR",
+    })).body;
+    const response = await browserRequest(page, `${api}/trips/${trip.id}/bookings`, {
+        name: "Round trip flight", category: "Flight", startDate: "2027-04-02",
+        startTime: "09:00",
+    });
+    expect(response.status).toBe(201);
+    await page.goto(`/trips/${trip.id}/bookings`);
+    await page.getByRole("button", { name: "Edit Round trip flight" }).click();
+    await page.getByLabel("Add return journey").check();
+    await page.getByLabel("Return departure date").fill("2027-04-05");
+    await page.getByLabel("Return departure time").fill("15:30");
+    await page.getByLabel("Return arrival time").fill("17:00");
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(page.getByLabel("Return departure time")).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "Edit Round trip flight" }).click();
+    await expect(page.getByLabel("Return departure time")).toHaveValue("15:30");
+    await expect(page.getByLabel("Return arrival time")).toHaveValue("17:00");
+    const saved = (await browserRequest(page, `${api}/trips/${trip.id}/bookings/${response.body.id}`)).body;
+    expect(saved.startTime).toBe("09:00:00");
+    expect(saved.returnEndDate).toBeNull();
+    await page.getByLabel("Add return journey").uncheck();
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Edit Round trip flight" }).click();
+    await expect(page.getByLabel("Add return journey")).not.toBeChecked();
+});
+
 test("adding an expense confirms changed payments and shares later edits", async ({ page }) => {
     await page.goto("/register");
     await page.getByLabel("Name").fill("Expense payment traveller");

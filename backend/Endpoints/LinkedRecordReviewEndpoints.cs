@@ -25,6 +25,8 @@ public static class LinkedRecordReviewEndpoints
                 if (edge is null) continue;
                 object[] affected = edge.Target switch
                 {
+                    Booking { ReturnSchedule: { } returnSchedule } booking =>
+                        [booking, booking.PrimarySchedule, returnSchedule, booking.ItemCost, booking.PaymentTotals],
                     Booking booking => [booking, booking.PrimarySchedule, booking.ItemCost, booking.PaymentTotals],
                     ItineraryItem activity => [activity, activity.Schedule],
                     PlannedCost plan => [plan.ItemCost],

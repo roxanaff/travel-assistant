@@ -75,17 +75,21 @@ public class Booking
         set => PrimarySchedule.EndLocation = value;
     }
 
-    public DateOnly? ReturnStartDate { get; set; }
+    public Guid? ReturnScheduleId { get; set; }
 
-    public TimeOnly? ReturnStartTime { get; set; }
+    public ItemSchedule? ReturnSchedule { get; set; }
 
-    public string? ReturnStartLocation { get; set; }
+    public DateOnly? ReturnStartDate => ReturnSchedule?.StartDate;
 
-    public DateOnly? ReturnEndDate { get; set; }
+    public TimeOnly? ReturnStartTime => ReturnSchedule?.StartTime;
 
-    public TimeOnly? ReturnEndTime { get; set; }
+    public string? ReturnStartLocation => ReturnSchedule?.StartLocation;
 
-    public string? ReturnEndLocation { get; set; }
+    public DateOnly? ReturnEndDate => ReturnSchedule?.EndDate;
+
+    public TimeOnly? ReturnEndTime => ReturnSchedule?.EndTime;
+
+    public string? ReturnEndLocation => ReturnSchedule?.EndLocation;
 
     public string? ExternalLink { get; set; }
 

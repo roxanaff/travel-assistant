@@ -35,6 +35,12 @@ public static class FinancialUnlink
         database.ItemSchedules.Add(schedule);
         booking.ItemCore = newCore;
         booking.PrimarySchedule = schedule;
+        var originalReturn = booking.ReturnSchedule;
+        if (originalReturn is not null)
+        {
+            booking.ReturnSchedule = originalReturn.CopyTo(newCore);
+            database.ItemSchedules.Add(booking.ReturnSchedule);
+        }
         booking.ItemCost = new ItemCost { ItemCore = newCore, Cost = originalCost.Cost };
         booking.PaymentTotals = new ItemPaymentTotals
         {
@@ -43,6 +49,7 @@ public static class FinancialUnlink
             Refunded = originalPayment.Refunded
         };
         database.ChangeTracker.DetectChanges();
+        if (originalReturn is not null) database.ItemSchedules.Remove(originalReturn);
         if (sharedActivity is null)
         {
             database.ItemSchedules.Remove(originalSchedule);

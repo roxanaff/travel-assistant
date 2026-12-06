@@ -37,6 +37,12 @@ public static class LinkedRecordReviews
         if (source is Booking booking && before is Booking originalBooking)
         {
             originalBooking.PrimarySchedule = (ItemSchedule)database.Entry(booking.PrimarySchedule).OriginalValues.ToObject();
+            if (originalBooking.ReturnScheduleId is { } originalReturnId)
+            {
+                var originalReturn = database.ChangeTracker.Entries<ItemSchedule>()
+                    .Single(schedule => schedule.Entity.Id == originalReturnId);
+                originalBooking.ReturnSchedule = (ItemSchedule)originalReturn.OriginalValues.ToObject();
+            }
             originalBooking.ItemCost = (ItemCost)database.Entry(booking.ItemCost).OriginalValues.ToObject();
             originalBooking.PaymentTotals = (ItemPaymentTotals)database.Entry(booking.PaymentTotals).OriginalValues.ToObject();
             // Cost, payment and status edits must agree on the version of the booking they validated.
@@ -441,6 +447,11 @@ public static class LinkedRecordReviews
             else
             {
                 var returning = edge.Activity?.BookingRole == BookingActivityRole.Return;
+                if (returning && booking.ReturnSchedule is null
+                    && values.Keys.Any(field => field is "Date" or "Time" or "Duration" or "Location"))
+                {
+                    return "Add a return journey before applying changes from the return activity.";
+                }
                 // Moving the start preserves the booking's own duration unless duration itself changed.
                 if (!values.ContainsKey("Duration")
                     && (values.ContainsKey("Date") || values.ContainsKey("Time"))
@@ -451,12 +462,12 @@ public static class LinkedRecordReviews
                 if (values.TryGetValue("Date", out var date))
                 {
                     if (date.ValueKind == JsonValueKind.Null) return "Bookings require a date. Edit the booking manually or keep it as is.";
-                    if (returning) booking.ReturnStartDate = DateOnly.Parse(date.GetString()!);
+                    if (returning) booking.ReturnSchedule!.StartDate = DateOnly.Parse(date.GetString()!);
                     else booking.StartDate = DateOnly.Parse(date.GetString()!);
                 }
                 if (values.TryGetValue("Time", out var time))
                 {
-                    if (returning) booking.ReturnStartTime = Time(time);
+                    if (returning) booking.ReturnSchedule!.StartTime = Time(time);
                     else booking.StartTime = Time(time);
                 }
                 if (values.TryGetValue("Duration", out var duration))
@@ -470,8 +481,8 @@ public static class LinkedRecordReviews
                         : startDate!.Value.ToDateTime(startTime!.Value).AddMinutes(duration.GetInt32());
                     if (returning)
                     {
-                        booking.ReturnEndDate = end is null ? null : DateOnly.FromDateTime(end.Value);
-                        booking.ReturnEndTime = end is null ? null : TimeOnly.FromDateTime(end.Value);
+                        booking.ReturnSchedule!.EndDate = end is null ? null : DateOnly.FromDateTime(end.Value);
+                        booking.ReturnSchedule!.EndTime = end is null ? null : TimeOnly.FromDateTime(end.Value);
                     }
                     else
                     {
@@ -481,7 +492,7 @@ public static class LinkedRecordReviews
                 }
                 if (values.TryGetValue("Location", out var location))
                 {
-                    if (returning) booking.ReturnStartLocation = Text(location);
+                    if (returning) booking.ReturnSchedule!.StartLocation = Text(location);
                     else if (edge.Activity?.BookingRole == BookingActivityRole.Outbound) booking.StartLocation = Text(location);
                     else booking.Location = Text(location);
                 }

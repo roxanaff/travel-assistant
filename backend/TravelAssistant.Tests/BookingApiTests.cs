@@ -68,6 +68,35 @@ public sealed class BookingApiTests : IAsyncLifetime
         Assert.Equal(remaining.ItemCoreId, (await database.ItemCores.SingleAsync()).Id);
     }
 
+    [Fact]
+    public async Task ReturnScheduleCanBeAddedRemovedAndAddedAgain()
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client, "Roxi", "return-schedule@example.com");
+        var trip = await CreateTripAsync(client);
+        var outbound = CreateBookingRequest();
+        var created = await ReadJson(await client.PostAsJsonAsync($"{trip}/bookings", outbound));
+        var path = $"{trip}/bookings/{created.GetProperty("id").GetGuid()}";
+        var roundTrip = outbound with
+        {
+            ReturnStartDate = new DateOnly(2027, 4, 5),
+            ReturnStartTime = new TimeOnly(15, 30),
+            ReturnEndTime = new TimeOnly(17, 0),
+        };
+
+        foreach (var request in new[] { roundTrip, outbound, roundTrip })
+        {
+            var saved = await ReadJson(await client.PutAsJsonAsync(path, request));
+            Assert.Equal(request.ReturnStartDate, saved.GetProperty("returnStartDate").Deserialize<DateOnly?>());
+            Assert.Equal(request.ReturnEndTime, saved.GetProperty("returnEndTime").Deserialize<TimeOnly?>());
+            Assert.Equal(JsonValueKind.Null, saved.GetProperty("returnEndDate").ValueKind);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<TravelAssistantDbContext>();
+            Assert.Equal(request.ReturnStartDate is null ? 0 : 1,
+                await database.ItemSchedules.CountAsync(schedule => schedule.FixedSlot == ItemScheduleSlot.Return));
+        }
+    }
+
     [Theory]
     [InlineData("unlink")]
     [InlineData("detach booking")]

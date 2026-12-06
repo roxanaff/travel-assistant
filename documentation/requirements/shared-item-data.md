@@ -398,6 +398,21 @@ with a linked activity, a historical zero duration and an undated activity.
 The EF snapshot has no pending model changes. Independent review found no
 remaining actionable issues.
 
+### Booking return schedule storage
+
+Store the optional return leg as a Journey schedule in the Return slot on
+the booking's core. The migration copies existing return dates, times and
+locations before removing the booking columns and restores them on rollback.
+The booking form and API still expose the return fields as before. Legacy
+journey activity links continue using reviews. Financial detach copies both
+booking schedules, and removing a return cleans up its schedule.
+
+Verification covered adding, removing and re-adding a return in the relational
+API test, and adding, reopening and removing it in Chromium. PostgreSQL temporary
+tables verified the data copy and rollback SQL for a partial return schedule.
+The EF model matches the migration snapshot. Independent review found no
+remaining actionable issues.
+
 ### Shared schedule for a matching single-event link
 
 New links requested by the app can share the primary schedule for Museum/Attraction,

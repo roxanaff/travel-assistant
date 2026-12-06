@@ -183,8 +183,12 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
             booking.Ignore(item => item.Location);
             booking.Ignore(item => item.StartLocation);
             booking.Ignore(item => item.EndLocation);
-            booking.Property(item => item.ReturnStartLocation).HasMaxLength(300);
-            booking.Property(item => item.ReturnEndLocation).HasMaxLength(300);
+            booking.Ignore(item => item.ReturnStartDate);
+            booking.Ignore(item => item.ReturnStartTime);
+            booking.Ignore(item => item.ReturnStartLocation);
+            booking.Ignore(item => item.ReturnEndDate);
+            booking.Ignore(item => item.ReturnEndTime);
+            booking.Ignore(item => item.ReturnEndLocation);
             booking.Property(item => item.ExternalLink).HasMaxLength(2000);
             booking.Property(item => item.Note).HasMaxLength(1000);
             booking.Ignore(item => item.TotalCost);
@@ -212,6 +216,12 @@ public class TravelAssistantDbContext(DbContextOptions<TravelAssistantDbContext>
                 .HasPrincipalKey<ItemSchedule>(item => new { item.ItemCoreId, item.Id })
                 .OnDelete(DeleteBehavior.NoAction);
             booking.Navigation(item => item.PrimarySchedule).AutoInclude();
+            booking.HasOne(item => item.ReturnSchedule)
+                .WithOne()
+                .HasForeignKey<Booking>(item => new { item.ItemCoreId, item.ReturnScheduleId })
+                .HasPrincipalKey<ItemSchedule>(item => new { item.ItemCoreId, item.Id })
+                .OnDelete(DeleteBehavior.NoAction);
+            booking.Navigation(item => item.ReturnSchedule).AutoInclude();
             booking.Property(item => item.HasPendingDeletedActivityNotice).HasDefaultValue(false);
             booking.Property(item => item.HasPendingDeletedExpenseNotice).HasDefaultValue(false);
             booking.Property(item => item.DismissedOutsideTripWarningKey).HasMaxLength(64);
